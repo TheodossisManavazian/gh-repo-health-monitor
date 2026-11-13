@@ -1,0 +1,27 @@
+# secrets and local config
+.env
+*.pem
+*.key
+keys/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# data (large, lives in S3, never in git)
+data/
+*.json.gz
+*.parquet
+*.csv.gz
+spark-warehouse/
+checkpoints/
+
+# local tooling and OS
+.DS_Store
+.idea/
+.vscode/
+.claude/

@@ -1,0 +1,102 @@
+# Data Model (draft v1)
+
+Shared contract between ingest, Spark, Postgres and the dashboard.
+Field paths marked **(verify)** were not confirmed against real events yet. Check them in the feasibility study.
+
+## 1. Raw layer (S3 `raw/`)
+
+- Format: gzipped JSON Lines, same as GH Archive. For the 30-day pilot, only cohort repos and the 5 qualifying event types **plus `PushEvent`** (for the commits table) are kept.
+- `manifest` (one row per expected hour, covers **all** hours, filtered or not):
+  `hour_utc, url, http_status, original_bytes, sha256, kept_events, downloaded_at`
+- Known gap: 2025-06-12 hours 17 and 18 (HTTP 404). Recorded, not skipped silently.
+
+## 2. Clean event schema (Spark DataFrame, and the Postgres `events` table)
+
+One row per qualifying event after parse, filter, bot flag and dedupe. This is the shape Spark produces in memory from raw JSON. It is **not** written to Parquet (dropped, stretch goal). The same rows are written to the Postgres `events` table (section 3) so the dashboard can show supporting evidence.
+
+| Column | Type | Source |
+|---|---|---|
+| `event_id` | string | top-level `id` (dedupe key) |
+| `event_type` | string | top-level `type` |
+| `repo_id` | long | `repo.id` (stable, join on this, not the name) |
+| `repo_name` | string | `repo.name` |
+| `actor_id` | long | `actor.id` |
+| `actor_login` | string | `actor.login` |
+| `is_bot` | boolean | login ends with `[bot]` or is in `config/bots.txt` |
+| `action` | string | `payload.action` |
+| `item_type` | string | `issue` or `pr` (for comments: PR if `payload.issue.pull_request` exists, **verify**) |
+| `item_number` | long | `issue.number` / `pull_request.number` |
+| `item_author_login` | string | `issue.user.login` / `pull_request.user.login` |
+| `item_opened_at` | timestamp (UTC) | `issue.created_at` / `pull_request.created_at` |
+| `action_at` | timestamp (UTC) | the real action time (see below) |
+| `event_created_at` | timestamp (UTC) | top-level `created_at`, kept for reference only |
+| `source_file` | string | archive hour file name |
+| `source_line` | long | line number in that file |
+| `event_date` | date | derived from `action_at` |
+
+**Item key is `(repo_id, item_number)`.** Do **not** use `issue.id` or `pull_request.id` for joining. A PR has a separate id in PR events and in comment events, but the number is shared. **(verify)**
+
+**`action_at` (payload time, not the event's top-level time):**
+- opened PR: `pull_request.created_at`
+- opened issue: `issue.created_at`
+- issue/PR comment: `comment.created_at`
+- submitted PR review: `review.submitted_at` **(verify)**
+- inline review comment: `comment.created_at` **(verify)**
+
+## 3. Serving layer (PostgreSQL)
+
+All writes are upserts of the **full** value, so reruns are safe.
+
+**`repos`**: `repo_id` PK, `repo_name`, `in_cohort` bool
+
+**`repo_week_metrics`**: PK `(repo_id, week_start)`. `week_start` is a Monday, UTC.
+- `active_contributors` int
+- `total_actions` int
+- `top3_actions` int
+- `top3_share` numeric, **null** when `total_actions = 0`
+- `low_volume` bool (below the threshold set in `config/settings.yaml`)
+- `status` text: `provisional` or `final`
+- `updated_at` timestamptz
+
+**`repo_response_metrics`**: PK `(repo_id, week_start, item_type)`. `week_start` is the week the items were opened. `item_type` is `issue` or `pr`.
+- `items_opened` int
+- `answered` int
+- `unanswered` int (7+ days of follow-up and no response)
+- `not_yet_eligible` int (less than 7 days of follow-up)
+- `median_response_seconds` numeric, among answered items, null if none
+- `answered_within_7d_frac` numeric, over eligible items only, null if none eligible
+- `status`, `updated_at` as above
+
+**`events`**: the clean event rows from section 2, for qualifying events from cohort repos only. PK `event_id`. Indexed on `(repo_id, action_at)`. The dashboard uses it to show the comments and PRs behind a metric. Skip bulky fields such as comment bodies, keep a link to the GitHub item instead.
+
+**`coverage_hours`**: one row per expected hour from the manifest: `hour_utc`, `http_status`, `original_bytes`, `sha256`. The dashboard uses it for data-quality labels.
+
+## 3b. Commits table (Parquet on S3, `commits/`, partitioned by `repo_id`)
+
+One row per commit, produced by exploding each `PushEvent`'s `payload.commits` array. Streamlit reads only the selected repo's partition. It is a drill-down view, **not** an input to any metric.
+
+| Column | Type | Source |
+|---|---|---|
+| `repo_id` | long | `repo.id` (partition column) |
+| `repo_name` | string | `repo.name` |
+| `sha` | string | commit `sha` (dedupe key together with `repo_id`) |
+| `author_name` | string | commit `author.name` |
+| `pusher_login` | string | `actor.login` of the push (who pushed, **not** necessarily who wrote the commit). Commit objects only carry the git author name and email, no GitHub login |
+| `message_first_line` | string | first line of commit `message`, truncated |
+| `pushed_at` | timestamp (UTC) | the push event's `created_at`. **Verified: commit objects have no commit date**, so label the column "pushed at" |
+| `is_distinct` | boolean | commit's `distinct` flag (false = commit was already in the repo via another ref) |
+| `is_bot` | boolean | same bot rule as events |
+| `push_event_id` | string | top-level `id` of the push |
+| `commits_in_push` | int | `payload.size` (total commits in the push). Do **not** use `distinct_size`, it differs from the listed count in ~10% of pushes |
+| `commits_listed` | int | length of the `commits` array (max 20). If less than `commits_in_push`, show "N more not listed" |
+
+Verified on two full hours (2025-06-10-15 and 2025-06-11-15, ~87k and ~94k pushes): commit objects have exactly `sha`, `author {name, email}`, `message`, `distinct`, `url`. Max 20 commits listed per push (about 1% of pushes hit the cap, `size` up to 10,000). About 1-2% of pushes list zero commits (e.g. branch or tag operations).
+
+Rules: dedupe on `(repo_id, sha)`, keep the earliest push. Drop author emails. Same commit can appear in several pushes (merges, force pushes). Only commits seen in the pilot window, not full repo history.
+
+## 4. Rules that apply to every layer
+
+- All timestamps are UTC. Weeks start Monday.
+- Bots are flagged, not dropped, in the clean layer, so exclusions can be audited. Metrics filter `is_bot = false`.
+- Ties for top-3 are sorted by `actor_login`. The share value does not depend on the tie-break.
+- A response counts only if the responder is not the item author and not a bot.
