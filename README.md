@@ -1,25 +1,92 @@
 # GH Repo Health Monitor
 
-A big data pipeline that turns public GitHub activity (GH Archive) into three explainable health indicators per repository, shown on a dashboard. Indicators support dependency review, they do not prove a repo is unsafe or abandoned.
+A big data pipeline that turns public GitHub activity ([GH Archive](https://www.gharchive.org/)) into three explainable health indicators per repository, shown on a dashboard. The indicators support dependency review. They do not prove a repository is unsafe or abandoned.
 
-Plan and decisions: [PROJECT_PLAN.md](PROJECT_PLAN.md). Data definitions: [docs/data_model.md](docs/data_model.md). Original scope: `big_data_project_proposal.pdf`.
+| Indicator | What it shows |
+|---|---|
+| Weekly active contributors | Distinct non-bot accounts with a qualifying action each UTC week |
+| Top-3 contributor share | How concentrated that activity is in the three most active accounts |
+| Time to first human response | How fast new issues and PRs get a first non-author, non-bot reply |
 
-## Run it
+The data is a replay of historical GH Archive files (simulated streaming), not live. Scope and definitions come from `big_data_project_proposal.pdf`.
 
-Needs Docker and the AWS CLI (logged in, with access to the project bucket).
+**Status:** infrastructure scaffold only. The Docker stack, Postgres schema and connection checks work. The ingest script, the metric jobs and the real dashboard are not built yet (see [Phase 2 in the plan](PROJECT_PLAN.md#phase-2-build)).
 
-```bash
-cp .env.example .env      # optional, defaults work
-make up                   # Postgres, Spark master + worker, dashboard
-make smoke                # checks Postgres, Spark->Postgres, Spark->S3
-make help                 # all commands
+## Documents
+
+- [PROJECT_PLAN.md](PROJECT_PLAN.md): architecture, stack, decisions, task list. Start here.
+- [docs/data_model.md](docs/data_model.md): event fields, Postgres tables, metric rules.
+
+## Architecture
+
+```
+GH Archive -> S3 raw files -> Spark (clean + compute metrics) -> PostgreSQL -> Streamlit dashboard
+                                          '-> Parquet on S3 (per-commit table, drill-down view, built later)
 ```
 
-Dashboard: http://localhost:8501 · Spark UI: http://localhost:8080
+A separate Spark batch job recomputes the same metrics to check the streaming results. Kafka is added last, in front of the streaming app. Everything runs in Docker on a laptop. Only the S3 bucket is on AWS.
+
+## Prerequisites
+
+- **Docker Desktop**, with roughly 8 GB of memory available and at least 20 GB of free disk. The Spark image downloads about 1 GB of jars and packages on first build.
+- **GNU make**.
+- **AWS CLI v2**, logged in as **your own** IAM user with access to the project bucket (`bigdata-gh-health-c54ygc`, `us-east-1`). Ask the repo owner for an IAM user. Don't share access keys.
+
+The Makefile exports short-lived credentials from the AWS CLI into each command (`aws configure export-credentials`). Nothing is written to disk or to `.env`. To use a named profile: `AWS_PROFILE=myprofile make smoke-s3`.
+
+## Quick start
+
+```bash
+git clone https://github.com/TheodossisManavazian/gh-repo-health-monitor.git
+cd gh-repo-health-monitor
+cp .env.example .env      # optional, the defaults work
+
+make up                   # build images, start Postgres, Spark master + worker, dashboard
+make smoke                # check Postgres, Spark -> Postgres, Spark -> S3
+make test                 # unit tests
+make lint                 # ruff
+```
+
+| URL | What |
+|---|---|
+| http://localhost:8501 | Streamlit dashboard (placeholder: shows table row counts) |
+| http://localhost:8080 | Spark master UI |
+
+All published ports bind to `127.0.0.1` only. Postgres is not published to the host, so use `make psql` to open a shell in it.
+
+The first `make up` is slow (large jars). Later runs use the Docker cache.
+
+## Commands
+
+Run `make help` for the full list.
+
+| Command | What it does |
+|---|---|
+| `make up` / `make down` | Start / stop the stack (keeps the database volume) |
+| `make ps` / `make logs` | Container status / follow logs |
+| `make psql` | Open `psql` in the database |
+| `make reset-db` | Delete the database volume. `db/init.sql` runs again on the next `make up` |
+| `make smoke` | All connection checks (`smoke-db`, `smoke-pg`, `smoke-s3`) |
+| `make test` / `make lint` | pytest / ruff, run inside the Spark image |
+| `make demo-fast` / `make demo-live` | Not built yet (placeholders) |
+
+`smoke-s3` writes a small temporary dataset under `s3://<bucket>/_smoke/` and deletes it afterwards.
 
 ## Layout
 
-- `src/` all code: `ingest/`, `batch/`, `streaming/`, `dashboard/`, `common/`, `smoke/`, `tests/`
-- `docker/` Dockerfiles for the Spark and dashboard images
-- `db/` Postgres schema (`init.sql`)
-- `Makefile` the commands above
+| Path | Contents |
+|---|---|
+| `src/` | All code. `ingest/`, `batch/`, `streaming/`, `dashboard/`, `common/`, `smoke/`, `tests/` |
+| `docker/` | Dockerfiles for the Spark and dashboard images |
+| `db/` | `init.sql`, the Postgres schema (runs once, when the volume is first created) |
+| `docs/` | Data model and, later, feasibility notes and benchmark results |
+| `Makefile`, `docker-compose.yml` | How everything runs |
+| `requirements-*.txt` | Pinned Python dependencies per image |
+
+## Notes for contributors
+
+- **Spark image:** built on Python 3.12 with `pyspark` from PyPI, not the official `apache/spark` image (its Python 3.10 is too old for pyspark 4.3.0). The jar versions in `docker/spark/Dockerfile` are pinned together. Change them together and re-run `make smoke`.
+- **Never commit** `.env`, credentials or data files. `.gitignore` blocks the common cases. Data lives in S3.
+- **Port 5432 busy on your machine?** Not a problem here: our Postgres isn't published to the host.
+- **Docker out of space?** `docker system df` shows usage. A full disk crashes Docker Desktop.
+- Metric definitions are fixed in the plan. Don't change them without team sign-off.

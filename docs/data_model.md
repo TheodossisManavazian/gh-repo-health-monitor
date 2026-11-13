@@ -22,7 +22,7 @@ One row per qualifying event after parse, filter, bot flag and dedupe. This is t
 | `repo_name` | string | `repo.name` |
 | `actor_id` | long | `actor.id` |
 | `actor_login` | string | `actor.login` |
-| `is_bot` | boolean | login ends with `[bot]` or is in `config/bots.txt` |
+| `is_bot` | boolean | login ends with `[bot]` or is in `src/common/bots.txt` |
 | `action` | string | `payload.action` |
 | `item_type` | string | `issue` or `pr` (for comments: PR if `payload.issue.pull_request` exists, **verify**) |
 | `item_number` | long | `issue.number` / `pull_request.number` |
@@ -54,7 +54,7 @@ All writes are upserts of the **full** value, so reruns are safe.
 - `total_actions` int
 - `top3_actions` int
 - `top3_share` numeric, **null** when `total_actions = 0`
-- `low_volume` bool (below the threshold set in `config/settings.yaml`)
+- `low_volume` bool (below the threshold set in `src/common/settings.py`)
 - `status` text: `provisional` or `final`
 - `updated_at` timestamptz
 

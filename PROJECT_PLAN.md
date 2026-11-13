@@ -2,15 +2,17 @@
 
 > Read this first. Source of truth for scope: `big_data_project_proposal.pdf`.
 > If this file and the proposal disagree, the proposal wins. Flag the conflict.
+> How to run the stack: `README.md`. Data definitions: `docs/data_model.md`.
 
 ## 1. What We're Building
 
 A big data pipeline that turns public GitHub activity (GH Archive) into three
 explainable health indicators per repository, shown on a dashboard.
 
-- **Pilot:** 100 repos, 30 consecutive days (cohort chosen after a 7-day feasibility study).
+- **Pilot:** 100 repos (more welcome), 30 consecutive days (cohort chosen after a 7-day feasibility study).
 - **Users:** engineering managers and platform teams reviewing dependency risk.
 - **Rule:** indicators support review. They never prove a repo is unsafe or abandoned.
+- **Data is not live.** It is a replay of historical GH Archive files (simulated streaming). The pipeline is the main deliverable, the dashboard is the visible proof it works.
 
 ## 2. The Three Indicators
 
@@ -40,21 +42,21 @@ Spark also writes a per-commit table (one row per commit, from PushEvents) to Pa
 | Layer | Tech | Why |
 |-------|------|-----|
 | Source | GH Archive hourly files | Free, public, hourly `.json.gz` of GitHub events |
-| Object store | AWS S3 (decided) | Durable raw files, cleaned history, Spark checkpoints. Estimated cost: ~$1-3/month storage for 56-100 GB, plus egress if data is pulled out of AWS |
+| Object store | AWS S3 (decided) | Durable raw files, Spark checkpoints, and the commits Parquet table. Estimated cost: ~$1-3/month storage for 56-100 GB, plus egress if data is pulled out of AWS |
 | Broker | Apache Kafka (KRaft, no ZooKeeper), **added last** | Buffers replay bursts, offset-based recovery. Key = repo ID. Ordering holds per partition only. **Not strictly required** for this data size: included to make the project a fuller big data pipeline. Until it is added, Spark reads the S3 files directly |
-| Processing | Spark Structured Streaming (PySpark) | Parsing, validation, event-time windows, stateful response tracking |
+| Processing | Spark (PySpark): batch job first (Milestone 1), then Structured Streaming (Milestone 2) | Parsing, validation, event-time windows, stateful response tracking |
 | Commits table | Parquet on S3 (`commits/`), partitioned by `repo_id` | Spark explodes each `PushEvent`'s commit list into one row per commit. Streamlit reads only the selected repo's rows (and only needed columns) when a user clicks a repo. Parquet is used **only** for this table. Metrics, supporting events and coverage stay in Postgres. Built **after** the three metrics work |
 | Serving | PostgreSQL | Small indexed summary tables, idempotent upserts |
 | UI | Streamlit + Plotly | Fast to build, easy to demo |
-| Packaging | Docker Compose | Reproducible local demo |
+| Packaging | Docker Compose | Reproducible local demo. Everything runs in Docker on a laptop, only S3 is on AWS |
 
 ## 4. Stack, APIs, Packages
 
-Pin every version in `requirements.txt` / `docker-compose.yml`. Don't use `latest`.
-Verify versions against the registries before pinning. Versions below are the intended
-targets, not confirmed.
+Every version is pinned in `requirements-spark.txt`, `requirements-dashboard.txt`,
+`requirements-dev.txt` and `docker/`. Don't use `latest`. Versions below were checked
+against PyPI / Maven / Docker Hub on 2026-11-13.
 
-**Language:** Python 3.11+
+**Language:** Python 3.12 (both images)
 
 **External data**
 - GH Archive: plain HTTP file downloads, **not a REST API**.
@@ -70,33 +72,41 @@ targets, not confirmed.
 - `PullRequestReviewCommentEvent` (action `created`; inline review comments)
 - `PushEvent` (**not a metric**; only used for the commits drill-down table. The ingest filter must keep it for cohort repos. June 2025 payloads include `commits`; this field was dropped by Nov 2025. Verified on 2 sample hours: commit objects have `sha`, `author {name, email}`, `message`, `distinct`, `url`, and **no commit date**. A push lists at most 20 commits. Use `payload.size` for the total, not `distinct_size`. See `docs/data_model.md` section 3b)
 
-Confirm this list and each action value in the feasibility study. Record it in the data dictionary.
+Confirm this list and each action value in the feasibility study. Record results in `docs/data_model.md`.
+
+**Spark image** (`docker/spark/Dockerfile`): built on `python:3.12-slim-bookworm` + Java 17 + `pyspark==4.3.0` from PyPI.
+We do **not** use the official `apache/spark` image because it ships Python 3.10, while pyspark 4.3.0 and current pyarrow need 3.11+.
+Jars are pinned together (change them together or S3 access breaks): `hadoop-aws` 3.5.0 (must match the Hadoop 3.5.0 bundled in pyspark 4.3.0),
+AWS SDK v2 `bundle` 2.35.4, `analyticsaccelerator-s3` 1.3.1 (a compile dependency of hadoop-aws 3.5.0, found by the S3 smoke test), Postgres JDBC 42.7.14.
 
 **Python packages**
 | Purpose | Package |
 |---------|---------|
-| Download + manifest | `httpx` or `requests`, `boto3`, `hashlib` (stdlib) |
-| Kafka producer | `confluent-kafka` |
-| Stream processing | `pyspark` 4.3.x (checked on PyPI 2026-11-13: 4.3.0) + `hadoop-aws` 3.5.x (match the Hadoop version bundled in the Spark image). `spark-sql-kafka-0-10_2.13` 4.3.0 only when Kafka is added. Docker image: `apache/spark:4.3.0-scala2.13-java17-python3-ubuntu`. Use Spark's `transformWithStateInPandas` for stateful metrics (Python supported) |
-| Postgres writes | `psycopg[binary]` (v3) |
-| Dashboard | `streamlit`, `plotly`, `pandas`, `sqlalchemy` |
-| Batch reference + local analysis | `pyarrow` (read Parquet). The batch reference is a plain Spark batch job, written separately from the streaming code |
-| Config | `pydantic-settings` or `python-dotenv` |
-| Tests / lint | `pytest`, `ruff` |
-| Benchmarks | `psutil`, `docker stats` output, plain CSV results |
+| Stream/batch processing | `pyspark==4.3.0`. Use `transformWithStateInPandas` for stateful metrics (Python supported in Spark 4.x) |
+| Spark pandas APIs, Parquet | `pandas==2.3.3`, `pyarrow==26.0.1` |
+| Postgres | `psycopg[binary]==3.3.9` (jobs and smoke tests), `sqlalchemy==2.1.8` (dashboard) |
+| Dashboard | `streamlit==1.67.0`, `plotly==7.1.0` |
+| Config | plain environment variables via `src/common/settings.py` (no extra library) |
+| Tests / lint | `pytest==9.2.0`, `ruff==0.17.5` |
+| Ingest (Simon, not added yet) | `httpx` or `requests`, `boto3`, `hashlib` (stdlib) |
+| Kafka (Milestone 3, not added yet) | `confluent-kafka`, plus the `spark-sql-kafka-0-10_2.13` 4.3.0 jar |
+| Benchmarks (later) | `psutil`, `docker stats` output, plain CSV results |
 
-**Containers (Docker Compose):** `kafka` (KRaft, **undecided, see Section 10**), `minio` (optional, offline demo only), `postgres`, `spark-master`,
-`spark-worker` (scalable 1/2/4), `spark-app` (submits job), `producer`, `dashboard`.
+**Containers (Docker Compose), running now:** `postgres`, `spark-master`, `spark-worker` (scalable 1/2/4),
+`spark-app` (one-off job runner), `dashboard`. **Later:** `kafka` and a replay `producer` (Milestone 3).
+All published ports bind to `127.0.0.1`. Postgres is not published (use `make psql`), the Spark master port 7077 is not published
+(it accepts job submissions without auth).
 
 ## 5. Data Rules (apply everywhere)
 
-- Timestamps: normalize to UTC. Weeks are UTC weeks. State the week-start convention in the data dictionary.
+- Timestamps: normalize to UTC. Weeks are UTC weeks starting Monday.
 - Dedupe on GH Archive event `id`.
-- **Response time uses payload timestamps**, not the event's top-level `created_at`: compare `payload.comment.created_at` (or review time) against `payload.issue.created_at` / `payload.pull_request.created_at`. In a sample event the top-level `created_at` was ~34 min later than the real action. Re-check across a larger sample and record the result in `docs/data_dictionary.md`.
+- **Response time uses payload timestamps**, not the event's top-level `created_at`: compare `payload.comment.created_at` (or review time) against `payload.issue.created_at` / `payload.pull_request.created_at`. In a sample event the top-level `created_at` was ~34 min later than the real action. Re-check across a larger sample and record the result in `docs/data_model.md`.
+- Join issue/PR items on `(repo_id, item_number)`, not on `issue.id` / `pull_request.id` (they differ between PR events and comment events).
 - Top-3 ties are sorted alphabetically by login. The share value is the same either way, this only affects which names are displayed.
 - Keep a **manifest** of expected hours: download status, size, checksum. Missing hours are recorded, never silently skipped.
-- Bot filter: account-name rules (e.g. login ends in `[bot]`) plus a reviewed exclusion list in `config/bots.txt`. Some automation will slip through. Document that.
-- Preserve source references (archive file + line) on cleaned events.
+- Bot filter: account-name rules (login ends in `[bot]`) plus a reviewed exclusion list in `src/common/bots.txt` (not created yet). Some automation will slip through. Document that.
+- Preserve source references (archive file + line) on events.
 - A repo's first observed event is **not** its creation date.
 - Coverage gate: if archive gaps or event-count anomalies are bad, fall back to an earlier validated period.
 
@@ -105,42 +115,44 @@ Confirm this list and each action value in the feasibility study. Record it in t
 - Replay is **simulated streaming** from historical files. Label it that way everywhere, and preserve source timestamps.
 - Summaries are **provisional** until their window closes. Late events and long response durations are fixed by batch reconciliation.
 - The **60s** latency target applies to provisional updates, not finalized weekly windows.
-- Response-time tracking is stateful: keyed by (repo, issue/PR). Use `transformWithStateInPandas` (Spark 4.x, supports state variables, timers and TTL eviction), with a bounded response-tracking horizon set by the feasibility study.
+- Response-time tracking is stateful: keyed by `(repo_id, item_number)`. Use `transformWithStateInPandas` (Spark 4.x, supports state variables, timers and TTL eviction), with a bounded response-tracking horizon set by the feasibility study.
+- Spark's default 7-day windows start on Thursday. Set an explicit 4-day `startTime` offset so weeks start Monday, in streaming and batch alike.
 - Use Spark watermarks. Set the lateness allowance from the feasibility study.
 - **No exactly-once claim for external writes.** Make Postgres writes replay-safe instead:
-  - Keys are stable `(repo_id, window_start, metric)`.
+  - Keys are stable `(repo_id, week_start[, item_type])`, see `db/init.sql`.
   - Write the full aggregate, never deltas, via `INSERT ... ON CONFLICT DO UPDATE`.
   - Write inside a transaction from `foreachBatch`.
-- Test partial failure between the Parquet write and the Postgres write.
+- Test partial failure between the Postgres writes (metrics, events) and the commits Parquet write.
 
-## 7. Repo Layout (target)
+## 7. Repo Layout
 
 ```
-bigdata/
+gh-repo-health-monitor/
   PROJECT_PLAN.md            <- this file
-  big_data_project_proposal.pdf
   README.md                  <- how to run (required deliverable)
+  Makefile                   <- make up / down / smoke / test / lint / psql / reset-db
   docker-compose.yml
-  requirements.txt           <- pinned
-  .env.example
-  config/
-    repos.txt                <- cohort of 100 repos
-    bots.txt                 <- reviewed bot exclusion list
-    settings.yaml            <- dates, lateness, horizon, kafka topic, etc.
+  big_data_project_proposal.pdf
+  .env.example  .dockerignore  .gitignore
+  requirements-spark.txt  requirements-dashboard.txt  requirements-dev.txt   <- pinned
+  docker/
+    spark/Dockerfile         <- Python 3.12 + Java 17 + pyspark + pinned jars
+    dashboard/Dockerfile
+  db/
+    init.sql                 <- Postgres schema (runs once on first start; `make reset-db` to redo)
   docs/
-    data_dictionary.md       <- event types, actions, exclusions, aggregation rules
-    feasibility.md           <- 7-day study results
-    benchmarks/              <- CSVs + notes
+    data_model.md            <- schema, event fields, aggregation rules (the data dictionary)
+    feasibility.md           <- 7-day study results (not written yet)
+    benchmarks/              <- CSVs + notes (later)
   src/
-    ingest/                  <- download GH Archive, filter cohort, write manifest, upload raw to S3
-    replay/                  <- S3 -> Kafka producer (rate controlled)
-    streaming/               <- Spark job: parse, validate, dedupe, windows, state
-    batch/                   <- batch reference implementation (same metrics, for correctness checks)
-    serving/                 <- Postgres schema + upsert logic
-    dashboard/               <- Streamlit app
-  tests/
-  benchmarks/                <- scripts that drive scale/perf/recovery runs
-  report/                    <- business report + slides
+    common/                  <- settings.py, spark.py (SparkSession builder). Later: bots.txt, repos.txt, shared parse/filter helpers
+    ingest/                  <- Simon: download GH Archive, filter cohort, write manifest, upload raw to S3 (plain Python)
+    batch/                   <- Spark batch job: the 3 metrics from raw. Milestone 1, also the reference for checking streaming
+    streaming/               <- Spark Structured Streaming app (clean + metrics). Milestone 2
+    dashboard/               <- Streamlit app (placeholder reads Postgres row counts today)
+    smoke/                   <- connection checks: Postgres, Spark->Postgres, Spark->S3
+    tests/                   <- pytest unit tests
+  report/                    <- business report + slides (later)
 ```
 
 ## 8. Phases and Tasks
@@ -148,11 +160,11 @@ bigdata/
 Status legend: `[ ]` todo, `[~]` in progress, `[x]` done. Update this as you go.
 
 ### Phase 1: Profile and Specify
+- [x] GitHub repo, AWS S3 bucket (`bigdata-gh-health-c54ygc`), IAM user for Simon, 30-day window picked (June 2025)
 - [~] Ingestion: pull GH Archive hours, build manifest (Simon)
 - [ ] 7-day feasibility study: event fields, source coverage, storage needs, event volume
 - [ ] Choose 100 repos (varied activity levels, some similar-purpose pairs for comparison)
-- [ ] Choose the 30-day window (must pass the coverage gate)
-- [ ] Write `docs/data_dictionary.md` (event types, actions, exclusions, bot rules, aggregation rules)
+- [ ] Confirm the **(verify)** field paths in `docs/data_model.md` against real events
 - [ ] Set lateness allowance and response-tracking horizon from feasibility data
 - [ ] Define benchmark inputs and compute resources
 
@@ -163,16 +175,24 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done. Update this as you go.
 2. **Milestone 2: streaming.** Spark streaming app with state, same metrics, checked against the batch results. Streaming is the riskiest part and the first thing to scale back if time runs short (fallback: hourly batch refreshes, stated plainly in the report).
 3. **Milestone 3 (last):** commits drill-down (Parquet), then Kafka in front of the streaming app.
 
-- [ ] `docker-compose.yml` with Kafka, MinIO, Postgres, Spark
-- [ ] Ingest: cohort filter, validation, upload raw to S3
-- [ ] Replay producer: rate-controlled, keyed by repo ID
-- [ ] Spark job: parse, validate, UTC, dedupe, bot filter, write Parquet
-- [ ] **Batch reference implementation of all 3 indicators first** (Spark batch job over the Parquet history, written independently of the streaming state logic)
-- [ ] Streaming implementation of the 3 indicators
-- [ ] Postgres schema + idempotent upserts
+**Done**
+- [x] Docker Compose stack: Postgres, Spark master + worker, Streamlit. All smoke tests pass against the real S3 bucket and the local cluster (`make smoke`)
+- [x] Postgres schema in `db/init.sql` (matches `docs/data_model.md`, draft)
+- [x] Settings and SparkSession helper in `src/common/`
+
+**Milestone 1: batch**
+- [ ] Ingest: cohort filter (keep `PushEvent` too), validation, manifest, upload to S3 `raw/` (Simon)
+- [ ] Spark batch job: parse raw JSON, UTC, dedupe, bot flag, compute the 3 indicators, upsert into Postgres (plus the `events` table)
 - [ ] Dashboard: repo comparison, over-time view, links to supporting events, data-quality labels
-- [ ] Review flags (only after batch reference results exist and agree)
-- [ ] Commits drill-down (after the metrics work): explode `PushEvent` commits to one row each, dedupe on `(repo_id, sha)`, write Parquet partitioned by `repo_id`, show as a table when a repo is selected. Label the time column "pushed at" unless a real commit date exists. Drop author emails. Show "N more not listed" when a push exceeds the cap
+- [ ] Review flags (only after batch results exist and look right)
+
+**Milestone 2: streaming**
+- [ ] Streaming implementation of the 3 indicators (`transformWithStateInPandas`), written independently of the batch code
+- [ ] Batch vs. streaming comparison on identical inputs
+
+**Milestone 3: last**
+- [ ] Commits drill-down: explode `PushEvent` commits to one row each, dedupe on `(repo_id, sha)`, write Parquet partitioned by `repo_id`, show as a table when a repo is selected. Label the time column "pushed at". Drop author emails. Show "N more not listed" when a push exceeds the cap. The dashboard container then needs read-only S3 access
+- [ ] Replay producer (rate-controlled, keyed by repo ID) and Kafka in front of the streaming app
 
 ### Phase 3: Benchmark and Validate
 
@@ -191,53 +211,63 @@ Label any production-scale numbers as **projections**.
 - [ ] 3+ repo case studies with comparable windows, charts, limitations, and an action or "evidence insufficient"
 - [ ] Business report (lead with findings and actions)
 - [ ] Slides
+- [ ] `make demo-fast` (load a saved `pg_dump` seed, open the dashboard) and `make demo-live` (run the pipeline on a small slice). Both are placeholders today
 - [ ] Live demo script: ingestion, metric update, restart recovery
 - [ ] Final README, tests passing, pinned deps, config examples
 
-**Stretch (only if time):** longer historical baseline, wider ecosystem coverage.
+**Stretch (only if time):** longer historical baseline, wider ecosystem coverage, a general cleaned-event Parquet layer.
 
 ## 9. Conventions for Agents
 
-- **Read before writing.** Check `docs/data_dictionary.md` and `config/settings.yaml` for definitions. Don't invent metric rules.
+- **Read before writing.** Check `docs/data_model.md` for definitions. Don't invent metric rules.
 - **Don't change metric definitions** (Section 2) without team sign-off. Propose in a note instead.
-- Keep modules small and testable. Pure functions for metric logic so the batch and streaming paths **share** the same definitions where possible.
-- Every config value (dates, repos, topic names, thresholds) lives in `config/` or `.env`. No hardcoding.
-- Never commit secrets or tokens. Use `.env` and keep `.env.example` current.
-- Pin dependencies. Add tests with each feature. Run `pytest` and `ruff` before declaring done.
+- **Batch and streaming implement the metrics independently**, each from the written definitions in Section 2 and `docs/data_model.md`. That is what makes the correctness comparison meaningful. Share only plumbing (settings, parsing, bot detection, the Monday week-start helper), never the metric math.
+- Keep modules small and testable. Put pure functions in `src/common/` when more than one stage needs them.
+- No hardcoded config. Values live in `.env` (see `.env.example`), `src/common/settings.py`, or text files in `src/common/` (cohort, bots).
+- Never commit secrets or tokens. Use `.env` and keep `.env.example` current. AWS credentials come from the AWS CLI at run time (`make` exports short-lived ones), never from files in the repo.
+- Use the `make` targets. Run `make smoke` after touching Dockerfiles or jar versions. Run `make test` and `make lint` before declaring done.
+- Spark jar versions are pinned together in `docker/spark/Dockerfile`. Change them together.
+- Bind any new published port to `127.0.0.1`.
+- Pin dependencies. Add tests with each feature.
 - Log data-quality issues (missing hours, schema surprises) to `docs/feasibility.md` rather than silently working around them.
 - Update the checkboxes in Section 8 when you finish something.
 
-## 10. Open Decisions
+## 10. Decisions and Open Items
 
-Resolve these in Phase 1 and record the answer here.
+Resolve open items in Phase 1 and record the answer here.
 
 | Decision | Options | Answer |
 |----------|---------|--------|
 | 30-day window dates | Moved to pre-drop data (GH Archive volume fell ~90% by late 2025, see Section 11) | **2025-06-01 to 2025-06-30 (UTC)**, provisional. Availability check: 718/720 hourly files exist, 2025-06-12 hours 17 and 18 return 404. Record these as a manifest gap. ~56 GB compressed raw for the full window |
-| Repo cohort | TBD | |
+| Repo cohort | TBD | **100 is the starting size, more repos welcome** if the pipeline handles them. List not chosen yet |
 | Lateness allowance / watermark | From feasibility study | |
 | Response-tracking horizon | From feasibility study | |
-| Object store | MinIO vs. real S3 | **Real AWS S3 (decided).** One of the main reasons: the team has ~$100 in AWS free credits (stated by the team, balance not verified). Budget cap ~$15 total, set an AWS budget alert at ~$10. Run heavy Spark jobs in the same region as the bucket to avoid egress. Delete the bucket after the final demo. **Bucket `bigdata-gh-health-c54ygc`, region `us-east-1`, created 2026-11-13** (public access blocked, SSE-S3 encryption, lifecycle rule aborts incomplete multipart uploads after 2 days). Planned prefixes: `raw/` (cohort events + manifest), `commits/` (Parquet commit table), `checkpoints/`. Keep bucket name, region and credentials in `.env`, never in code. MinIO is optional for an offline laptop demo only, selected by config |
-| Kafka | Keep (matches proposal, gives lag/p95 metrics, adds a container) vs. drop (Spark reads S3 files directly, simpler, weaker streaming story) | **Kept in the draft, built last.** Build with a Spark file source over S3 first, then add Kafka as the final piece (adds the replay/backlog/lag story and makes the project more big-data). Everything downstream of ingest is identical either way |
-| Dashboard | Streamlit vs. Grafana vs. FastAPI + React | **Streamlit (decided).** Python-only, one container, reads Postgres directly (plus read-only S3 for the commits table). A custom frontend can be layered on later without touching the pipeline |
-| API layer (FastAPI) | Add a REST API between Postgres and the UI, or have Streamlit query Postgres directly | **No FastAPI (decided).** Streamlit reads Postgres directly. Add FastAPI only if a non-Streamlit client appears |
-| Where it runs | Hosted (EC2/EMR/RDS) vs. Docker | **Everything in Docker Compose on a laptop (decided).** Only S3 is on AWS. No hosted compute, no RDS |
-| Postgres | Local container vs. AWS RDS | **Docker container (decided).** Spark computes, Postgres serves fast lookups to the dashboard. To avoid rerunning the whole pipeline on each demo laptop, keep a `pg_dump` seed file plus the cleaned Parquet in S3: `make demo-fast` loads the dump, `make demo-live` runs the pipeline on a small slice |
+| Object store | MinIO vs. real S3 | **Real AWS S3 (decided).** One of the main reasons: the team has ~$100 in AWS free credits (stated by the team, balance not verified). Budget cap ~$15 total. Run heavy Spark jobs in the same region as the bucket to avoid egress. Delete the bucket and close the account after the final demo. **Bucket `bigdata-gh-health-c54ygc`, region `us-east-1`, created 2026-11-13** (public access blocked, SSE-S3 encryption, lifecycle rule aborts incomplete multipart uploads after 2 days). Prefixes: `raw/` (cohort events + manifest), `commits/` (Parquet commit table), `checkpoints/`. No MinIO |
+| Raw data: filter on ingest or keep full raw | Filter vs. keep everything | **Filter on ingest** (recommended, confirm with Simon): keep the 7-day feasibility data in full (~13 GB), then for the 30-day pilot keep only cohort repos and the 5 event types plus `PushEvent`, and record every hour in the manifest. The original files can be re-downloaded from GH Archive at no cost |
+| Kafka | Keep vs. drop (Spark reads S3 files directly) | **Kept in the draft, built last** (Milestone 3). Not required at this data size, included to make the project a fuller big data pipeline. Everything downstream of ingest is identical either way |
+| Dashboard | Streamlit vs. Grafana vs. FastAPI + React | **Streamlit (decided).** Python-only, one container, reads Postgres directly (plus read-only S3 for the commits table once built). A custom frontend can be layered on later without touching the pipeline |
+| API layer (FastAPI) | REST API between Postgres and the UI vs. direct | **No FastAPI (decided).** Add only if a non-Streamlit client appears |
+| Where it runs | Hosted (EC2/EMR/RDS) vs. Docker | **Everything in Docker Compose on a laptop (decided).** Only S3 is on AWS |
+| Postgres | Local container vs. AWS RDS | **Docker container (decided).** Spark computes, Postgres serves fast lookups to the dashboard. Planned: a `pg_dump` seed so a demo laptop can skip the pipeline (`make demo-fast`) or run it on a small slice (`make demo-live`) |
 | Orchestration | Airflow vs. plain scripts | **Plain scripts + Makefile (decided)** |
-| Data model | | Draft in `docs/data_model.md` |
-| Parquet usage | Cleaned-history layer vs. commits table only vs. none | **Commits table only (decided).** No general cleaned-event Parquet layer: streaming and batch both read raw filtered JSON. Parquet holds the per-commit drill-down table because it is a real, read-on-demand use (partition by repo, read only needed columns). Supporting events stay in a Postgres `events` table. Streamlit gets read-only S3 access for this one table, so "Streamlit reads Postgres only" no longer holds |
-| Spark jobs | One app vs. separate clean + metrics jobs | **One streaming app does clean + metrics (decided)**, plus a separate batch reference job for the correctness comparison. Simon's ingest script is plain Python, not Spark |
-| Multi-host benchmark | Which machines or cloud hosts are available | |
-| Week-start convention | Monday (ISO) | **Monday (decided).** Spark's default 7-day windows start on Thursday, so set an explicit 4-day `startTime` offset in streaming and batch alike |
-| Cohort size | 100 to start | **100 is the starting size, more repos welcome** if the pipeline handles them |
+| Data model | | `docs/data_model.md` (draft). Postgres schema in `db/init.sql` |
+| Parquet usage | General cleaned layer vs. commits table only vs. none | **Commits table only (decided).** Streaming and batch both read raw JSON. Parquet holds the per-commit drill-down table (partition by repo, read only needed columns). Supporting events live in the Postgres `events` table |
+| Spark jobs | One app vs. separate clean + metrics jobs | **One streaming app does clean + metrics (decided)**, plus a separate batch job that is both Milestone 1 and the reference for the correctness comparison. Ingest is plain Python, not Spark |
 | Batch reference engine | DuckDB vs. Spark batch | **Spark batch (decided).** DuckDB dropped as an extra dependency |
+| Metrics code sharing | Shared metric functions vs. independent implementations | **Independent (decided).** Batch and streaming each implement the metrics from the written definitions |
+| Spark image | Official `apache/spark` vs. own image | **Own image on Python 3.12 (decided).** The official image's Python 3.10 can't run pyspark 4.3.0 and current pyarrow |
+| Spark cluster in Milestone 1 | Local mode vs. master + worker | **Master + worker stay in `make up`** (the smoke tests use them). Could move behind a compose profile if memory gets tight. Needed for the 1/2/4 worker benchmark |
+| Network exposure | Publish to all interfaces vs. localhost only | **`127.0.0.1` only (decided).** Postgres and Spark master port 7077 are not published at all |
+| Week-start convention | Monday (ISO) | **Monday (decided).** Explicit `startTime` offset in Spark windows |
+| Multi-host benchmark | Which machines or cloud hosts are available | |
 
 ## 11. Risks
 
 - **GH Archive gaps or format drift:** the manifest and coverage gate catch these. Have a fallback date range.
 - **GH Archive volume dropped after mid-2025.** Same-slot samples (Wed 15:00 UTC): qualifying events 46.9k (Jun 2024), 31.7k (Jun 2025), 22.0k (Nov 2025), 3.4k (Oct 2026). By Nov 2025 `PushEvent` payloads also lost `commits`, `size`, `distinct_size`. Cause unconfirmed. Single-hour samples only. Pilot window is therefore set in June 2025. Do not move it to late 2025 or later without re-checking volume. Fields our metrics use (`actor`, `repo`, `issue`, `comment`) are unchanged.
-- **Raw storage size:** ~56 GB compressed for the 30-day window (~1.9 GB/day). Filter to the cohort early. Keep full raw only if disk allows, otherwise keep raw for the cohort and the manifest for everything.
+- **Raw storage size:** ~56 GB compressed for the 30-day window (~1.9 GB/day). Filter to the cohort early (see Section 10).
 - **Response-time state grows unbounded:** cap with the horizon plus state TTL.
-- **Spark + Kafka + S3 version mismatches:** pin the `--packages` coordinates and Hadoop version together. Test early.
-- **Bot leakage:** manual timeline checks surface it. Keep `config/bots.txt` reviewable.
-- **Laptop resource limits:** plan worker counts and data sizes around available RAM. Don't promise capacity we can't show.
+- **Spark + Hadoop + AWS SDK version mismatches:** resolved for S3 and Postgres (see Section 4 and the Dockerfile) and covered by `make smoke`. Re-run it whenever a version changes. Kafka will add another pinned jar.
+- **Bot leakage:** manual timeline checks surface it. Keep `src/common/bots.txt` reviewable.
+- **Laptop resources:** Docker images and caches are large (the Spark image alone pulls ~1 GB of jars and packages). A full disk crashed Docker Desktop once during setup. Keep free space above ~20 GB and plan worker counts and data sizes around available RAM. Don't promise capacity we can't show.
+- **Data lives in the cloud, results live locally:** the Postgres volume is local to one laptop. Keep a `pg_dump` seed so the demo doesn't depend on re-running the pipeline.
