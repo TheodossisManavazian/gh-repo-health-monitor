@@ -1,0 +1,57 @@
+SHELL := /bin/bash
+COMPOSE ?= docker compose
+
+# Exports short-lived AWS credentials from the AWS CLI into this shell so containers can reach S3.
+# Needs a working `aws sts get-caller-identity` on the host. Nothing is written to disk.
+AWS_ENV := eval "$$(aws configure export-credentials --format env)"
+
+RUN := $(COMPOSE) run --rm spark-app
+SUBMIT := /opt/spark/bin/spark-submit
+
+.DEFAULT_GOAL := help
+.PHONY: help up down logs ps psql reset-db smoke smoke-db smoke-pg smoke-s3 test lint demo-fast demo-live
+
+help: ## Show this list
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
+
+up: ## Build and start Postgres, Spark (master + worker) and the dashboard
+	$(COMPOSE) up -d --build postgres spark-master spark-worker dashboard
+	@echo "Dashboard: http://localhost:8501   Spark UI: http://localhost:8080"
+
+down: ## Stop everything (keeps the database volume)
+	$(COMPOSE) down
+
+logs: ## Follow container logs
+	$(COMPOSE) logs -f --tail=100
+
+ps: ## Show container status
+	$(COMPOSE) ps
+
+psql: ## Open a psql shell in the database
+	$(COMPOSE) exec postgres psql -U ghhealth ghhealth
+
+reset-db: ## Delete the database volume (re-runs db/init.sql on next `make up`)
+	$(COMPOSE) down -v
+
+smoke: smoke-db smoke-pg smoke-s3 ## Run all connection checks
+
+smoke-db: ## Can our code reach Postgres? Does the schema exist?
+	$(RUN) python3 -m src.smoke.db
+
+smoke-pg: ## Can Spark read/write Postgres over JDBC?
+	$(RUN) $(SUBMIT) src/smoke/spark_pg.py
+
+smoke-s3: ## Can Spark (driver + workers) read/write our S3 bucket?
+	$(AWS_ENV) && $(RUN) $(SUBMIT) src/smoke/s3.py
+
+test: ## Run unit tests
+	$(RUN) python3 -m pytest src/tests -q
+
+lint: ## Lint with ruff
+	$(RUN) ruff check src
+
+demo-fast: ## (not built yet) load saved results and open the dashboard
+	@echo "Not built yet. Planned: load a pg_dump seed, start the dashboard."
+
+demo-live: ## (not built yet) run the pipeline on a small slice, then open the dashboard
+	@echo "Not built yet. Planned: batch/streaming job on a small slice, then the dashboard."

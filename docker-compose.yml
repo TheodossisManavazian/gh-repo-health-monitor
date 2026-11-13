@@ -1,0 +1,99 @@
+name: gh-health
+
+# Everything is published on 127.0.0.1 only, so nothing here is reachable from the network.
+# AWS_* are passed through from the host shell (the Makefile exports short-lived credentials from the
+# AWS CLI). Never put real keys in this file.
+
+x-pg-env: &pg-env
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: ${POSTGRES_DB:-ghhealth}
+  POSTGRES_USER: ${POSTGRES_USER:-ghhealth}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ghhealth}
+
+# Containers that run our Spark/Python jobs. The dashboard deliberately does NOT get AWS credentials
+# until the commits drill-down (Parquet on S3) is built.
+x-job-env: &job-env
+  <<: *pg-env
+  AWS_REGION: ${AWS_REGION:-us-east-1}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+  AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+  S3_BUCKET: ${S3_BUCKET:-bigdata-gh-health-c54ygc}
+  S3_RAW_PREFIX: ${S3_RAW_PREFIX:-raw/}
+  S3_COMMITS_PREFIX: ${S3_COMMITS_PREFIX:-commits/}
+  S3_CHECKPOINT_PREFIX: ${S3_CHECKPOINT_PREFIX:-checkpoints/}
+  SPARK_MASTER_URL: spark://spark-master:7077
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ghhealth}
+      POSTGRES_USER: ${POSTGRES_USER:-ghhealth}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ghhealth}
+    # No published port: the dashboard and Spark reach Postgres over the Docker network, and `make psql`
+    # uses `docker compose exec`. (Avoids clashing with a Postgres already running on the host.)
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # runs once, the first time the volume is created
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  spark-master:
+    build:
+      context: .
+      dockerfile: docker/spark/Dockerfile
+    image: gh-health-spark
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
+    environment:
+      SPARK_MASTER_HOST: spark-master
+    ports:
+      # web UI only. The master port 7077 is NOT published: it accepts job submissions without auth,
+      # and our jobs reach it from inside the Docker network.
+      - "127.0.0.1:8080:8080"
+
+  spark-worker:
+    image: gh-health-spark
+    depends_on:
+      - spark-master
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
+    environment:
+      SPARK_WORKER_CORES: ${SPARK_WORKER_CORES:-2}
+      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-2g}
+    volumes:
+      - ./src:/app/src:ro
+    # scale for benchmarks: docker compose up -d --scale spark-worker=4
+
+  # One-off runner for jobs and smoke tests: `docker compose run --rm spark-app <cmd>`
+  spark-app:
+    image: gh-health-spark
+    profiles: ["jobs"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      spark-master:
+        condition: service_started
+    environment: *job-env
+    volumes:
+      - ./src:/app/src
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/dashboard/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *pg-env
+    ports:
+      - "127.0.0.1:8501:8501"
+    volumes:
+      - ./src:/app/src:ro
+
+volumes:
+  pgdata:

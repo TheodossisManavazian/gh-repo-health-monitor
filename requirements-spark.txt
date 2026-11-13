@@ -1,0 +1,8 @@
+# Python deps for the Spark image. pyspark bundles Spark itself (and Hadoop 3.5.0, which the jar pins in
+# docker/spark/Dockerfile must match). pandas + pyarrow are required by Spark's pandas-based APIs
+# (e.g. transformWithStateInPandas).
+pyspark==4.3.0
+psycopg[binary]==3.3.9
+pandas==2.3.3
+pyarrow==26.0.1
+pyyaml==6.0.3

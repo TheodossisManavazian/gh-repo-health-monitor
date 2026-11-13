@@ -157,6 +157,12 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done. Update this as you go.
 - [ ] Define benchmark inputs and compute resources
 
 ### Phase 2: Build
+
+**Build order (decided):**
+1. **Milestone 1: batch.** Ingest to S3, Spark batch job computes the 3 metrics from raw, writes Postgres, Streamlit shows real numbers. This is already a working product.
+2. **Milestone 2: streaming.** Spark streaming app with state, same metrics, checked against the batch results. Streaming is the riskiest part and the first thing to scale back if time runs short (fallback: hourly batch refreshes, stated plainly in the report).
+3. **Milestone 3 (last):** commits drill-down (Parquet), then Kafka in front of the streaming app.
+
 - [ ] `docker-compose.yml` with Kafka, MinIO, Postgres, Spark
 - [ ] Ingest: cohort filter, validation, upload raw to S3
 - [ ] Replay producer: rate-controlled, keyed by repo ID
