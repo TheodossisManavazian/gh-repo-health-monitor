@@ -110,3 +110,12 @@ Rules: dedupe on `(repo_id, sha)`, keep the earliest push. Drop author emails. S
 - **Reviews.** `review.state` values: commented 2,670, approved 2,194, changes_requested 300, dismissed 90 (1.7%). **Open decision:** count every review event, or exclude `dismissed`? Default until decided: count all.
 - **Comments on PRs.** `payload.issue.pull_request` is present for PR comments (5,484 of 9,183 issue-comment events).
 - **`author_association`** (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE...) exists on comments and reviews. Not used by the three indicators, but it lets us separate maintainer responses from community responses later, which the proposal lists as a limitation.
+
+## 6. How the batch job applies these rules (src/batch)
+
+- **Window:** metrics only count actions whose own time (`action_at`) falls inside the ingested UTC days. Events stored in `events` may fall outside it (an action recorded in hour 0 that happened the day before), they just are not counted. Effect on 2023-11-01: 32 of 19,275 human actions. It only matters at the edges of the ingested range.
+- **Weeks:** `date_trunc('week')`, so Monday UTC. Every cohort repo gets a row for every week in the range, zeros included (`top3_share` NULL = unavailable).
+- **`status`:** weekly activity is `final` only when the ingested range covers the whole week. Response metrics are `final` only when every item of the week has had its 7 days of follow-up after the week ended. Otherwise `provisional`. With one day of data everything is `provisional`.
+- **Response buckets:** `answered + unanswered + not_yet_eligible = items_opened`. Follow-up time is measured to the end of the ingested range. `answered_within_7d_frac` is over items with at least 7 days of follow-up, NULL if none. The first response must come from someone who is neither the item's author (compared case-insensitively) nor a bot, and not before the item was opened.
+- **`low_volume`:** a repo-week with fewer than `LOW_VOLUME_MIN_ACTIONS` (default 10) human actions.
+- **Validation (2023-11-01):** weekly activity matches an independent pandas calculation on the `events/` Parquet for 1,680 of 1,698 repos exactly, and the 32-action total difference is fully explained by the window rule above.

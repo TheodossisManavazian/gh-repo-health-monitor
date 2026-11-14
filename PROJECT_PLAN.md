@@ -130,7 +130,7 @@ All published ports bind to `127.0.0.1`. Postgres is not published (use `make ps
 gh-repo-health-monitor/
   PROJECT_PLAN.md            <- this file
   README.md                  <- how to run (required deliverable)
-  Makefile                   <- make up / down / ingest / smoke / test / lint / psql / reset-db
+  Makefile                   <- make up / down / ingest / batch / smoke / test / lint / psql / reset-db
   docker-compose.yml
   big_data_project_proposal.pdf
   .env.example  .dockerignore  .gitignore
@@ -145,9 +145,9 @@ gh-repo-health-monitor/
     feasibility.md           <- 7-day study results (not written yet)
     benchmarks/              <- CSVs + notes (later)
   src/
-    common/                  <- settings.py, spark.py (SparkSession builder). Later: bots.txt, repos.txt, shared parse/filter helpers
+    common/                  <- settings.py, spark.py (SparkSession builder), events.py (raw JSON -> flat events, shared by batch and streaming), pg.py (idempotent Postgres upserts). Later: bots.txt
     ingest/                  <- gharchive.py (pure helpers, tested) + run.py (download, filter to cohort, upload to S3 raw/, manifest). Plain Python, `make ingest`
-    batch/                   <- Spark batch job: the 3 metrics from raw. Milestone 1, also the reference for checking streaming
+    batch/                   <- job.py (entry point) + metrics.py (the 3 indicators). Milestone 1, also the reference for checking streaming
     streaming/               <- Spark Structured Streaming app (clean + metrics). Milestone 2
     dashboard/               <- Streamlit app (placeholder reads Postgres row counts today)
     smoke/                   <- connection checks: Postgres, Spark->Postgres, Spark->S3
@@ -183,7 +183,7 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done. Update this as you go.
 
 **Milestone 1: batch**
 - [x] Ingest: cohort filter, validation, manifest, upload to S3 `raw/` (built, see Phase 1). It keeps every event type for cohort repos, so `PushEvent` is included
-- [ ] Spark batch job: parse raw JSON, UTC, dedupe, bot flag, compute the 3 indicators, upsert into Postgres (plus the `events` table)
+- [x] Spark batch job (`make batch`, `src/batch/`, parser in `src/common/events.py`, upserts in `src/common/pg.py`): reads `raw/` JSON, keeps the 5 qualifying event types, flags bots, dedupes, computes the 3 indicators per repo per Monday-week, upserts into Postgres (`repos`, `repo_week_metrics`, `repo_response_metrics`, `events`). 17 unit tests, metrics checked against hand-computed answers. Run on 2023-11-01 (22,173 qualifying events, 5,000 repos): idempotent on rerun, and weekly activity matches an independent pandas calculation on Simon's Parquet for 1,680 of 1,698 repos exactly. The totals differ by 32 of 19,275, all explained by events whose action time is before the ingested day (metrics window on the action's own time, the pandas check used the record time). Only matters at the range edges
 - [ ] Dashboard: repo comparison, over-time view, links to supporting events, data-quality labels
 - [ ] Review flags (only after batch results exist and look right)
 

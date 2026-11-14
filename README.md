@@ -10,7 +10,7 @@ A big data pipeline that turns public GitHub activity ([GH Archive](https://www.
 
 The data is a replay of historical GH Archive files (simulated streaming), not live. Scope and definitions come from `big_data_project_proposal.pdf`.
 
-**Status:** the Docker stack, Postgres schema, connection checks and the ingest pipeline work. The metric jobs and the real dashboard are not built yet (see [Phase 2 in the plan](PROJECT_PLAN.md#phase-2-build)).
+**Status:** the Docker stack, Postgres schema, connection checks and the ingest pipeline work. The batch metric job works (one day of data ingested so far). The streaming job and the real dashboard are not built yet (see [Phase 2 in the plan](PROJECT_PLAN.md#phase-2-build)).
 
 ## Documents
 
@@ -67,6 +67,7 @@ Run `make help` for the full list.
 | `make psql` | Open `psql` in the database |
 | `make reset-db` | Delete the database volume. `db/init.sql` runs again on the next `make up` |
 | `make ingest ARGS="--start 2023-11-01 --end 2023-11-01"` | Download GH Archive hours, keep only the cohort repos, upload to `s3://<bucket>/raw/` with a manifest. Resumable. About 5 min per day with 4 workers (`--workers N`) |
+| `make batch ARGS="--start 2023-11-01 --end 2023-11-01"` | Spark batch job: read `raw/`, compute the three indicators, upsert into Postgres. Add `--dry-run` to print without writing. Safe to rerun |
 | `make smoke` | All connection checks (`smoke-db`, `smoke-pg`, `smoke-s3`) |
 | `make test` / `make lint` | pytest / ruff, run inside the Spark image |
 | `make demo-fast` / `make demo-live` | Not built yet (placeholders) |

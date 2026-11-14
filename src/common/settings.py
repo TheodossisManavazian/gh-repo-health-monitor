@@ -22,6 +22,8 @@ class Settings:
     pg_user: str
     pg_password: str
     spark_master_url: str
+    # A repo-week with fewer qualifying actions than this is labeled low volume on the dashboard.
+    low_volume_min_actions: int = 10
 
     def s3a_uri(self, prefix: str = "") -> str:
         """s3a:// address Spark uses to reach the bucket."""
@@ -59,4 +61,5 @@ def load_settings() -> Settings:
         pg_user=_env("POSTGRES_USER", "ghhealth"),
         pg_password=_env("POSTGRES_PASSWORD", "ghhealth"),
         spark_master_url=_env("SPARK_MASTER_URL", "local[*]"),
+        low_volume_min_actions=int(_env("LOW_VOLUME_MIN_ACTIONS", "10")),
     )
