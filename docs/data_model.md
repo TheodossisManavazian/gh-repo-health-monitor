@@ -26,7 +26,7 @@ One row per qualifying event after parse, filter, bot flag and dedupe. This is t
 | `actor_login` | string | `actor.login` |
 | `is_bot` | boolean | login ends with `[bot]` or is in `src/common/bots.txt` |
 | `action` | string | `payload.action` |
-| `item_type` | string | `issue` or `pr` (for comments: PR if `payload.issue.pull_request` exists, **verify**) |
+| `item_type` | string | `issue` or `pr` (for comments: PR if `payload.issue.pull_request` exists, verified: 60% of issue-comment events are on PRs) |
 | `item_number` | long | `issue.number` / `pull_request.number` |
 | `item_author_login` | string | `issue.user.login` / `pull_request.user.login` |
 | `item_opened_at` | timestamp (UTC) | `issue.created_at` / `pull_request.created_at` |
@@ -36,14 +36,14 @@ One row per qualifying event after parse, filter, bot flag and dedupe. This is t
 | `source_line` | long | line number in that file |
 | `event_date` | date | derived from `action_at` |
 
-**Item key is `(repo_id, item_number)`.** Do **not** use `issue.id` or `pull_request.id` for joining. A PR has a separate id in PR events and in comment events, but the number is shared. **(verify)**
+**Item key is `(repo_id, item_number)`.** Do **not** use `issue.id` or `pull_request.id` for joining. A PR has a separate id in PR events and in comment events, but the number is shared. Verified on 2023-11-01: all 3,707 PRs seen in both event kinds had different ids.
 
 **`action_at` (payload time, not the event's top-level time):**
 - opened PR: `pull_request.created_at`
 - opened issue: `issue.created_at`
 - issue/PR comment: `comment.created_at`
-- submitted PR review: `review.submitted_at` **(verify)**
-- inline review comment: `comment.created_at` **(verify)**
+- submitted PR review: `review.submitted_at` (verified present)
+- inline review comment: `comment.created_at` (verified)
 
 ## 3. Serving layer (PostgreSQL)
 
@@ -102,3 +102,11 @@ Rules: dedupe on `(repo_id, sha)`, keep the earliest push. Drop author emails. S
 - Bots are flagged, not dropped, in the clean layer, so exclusions can be audited. Metrics filter `is_bot = false`.
 - Ties for top-3 are sorted by `actor_login`. The share value does not depend on the tie-break.
 - A response counts only if the responder is not the item author and not a bot.
+
+## 5. Verified against real events (raw data, 2023-11-01, 45,067 events)
+
+- **Event time vs action time.** The top-level `created_at` is within 0-2 s of the payload time (median 1 s, p95 2 s) for all five event types. Rare outliers exist (an `IssuesEvent` opened 14 h off the issue's `created_at`, a `PullRequestReviewEvent` 22 days off `submitted_at`), so always use the payload timestamps from section 2. A June 2025 sample looked different (a ~34 min gap), so re-check if the pilot range moves to 2025.
+- **Actions.** `PullRequestEvent`: opened / closed / reopened. `IssuesEvent`: opened / closed / reopened. `PullRequestReviewEvent`, `IssueCommentEvent`, `PullRequestReviewCommentEvent`: only `created`. Qualifying actions use `opened` and `created` only.
+- **Reviews.** `review.state` values: commented 2,670, approved 2,194, changes_requested 300, dismissed 90 (1.7%). **Open decision:** count every review event, or exclude `dismissed`? Default until decided: count all.
+- **Comments on PRs.** `payload.issue.pull_request` is present for PR comments (5,484 of 9,183 issue-comment events).
+- **`author_association`** (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE...) exists on comments and reviews. Not used by the three indicators, but it lets us separate maintainer responses from community responses later, which the proposal lists as a limitation.

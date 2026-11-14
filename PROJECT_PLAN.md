@@ -66,7 +66,7 @@ against PyPI / Maven / Docker Hub on 2026-11-13.
 
 **Event types we parse** (GH Archive `type` field)
 - `PullRequestEvent` (action `opened`)
-- `PullRequestReviewEvent` (action `created` in the 2025-06-10-15 sample, not `submitted`; confirm in feasibility study)
+- `PullRequestReviewEvent` (action is `created`, not `submitted`; confirmed on 2023-11-01 and June 2025 samples)
 - `IssuesEvent` (action `opened`)
 - `IssueCommentEvent` (action `created`; covers issue and PR conversation comments)
 - `PullRequestReviewCommentEvent` (action `created`; inline review comments)
@@ -101,7 +101,7 @@ All published ports bind to `127.0.0.1`. Postgres is not published (use `make ps
 
 - Timestamps: normalize to UTC. Weeks are UTC weeks starting Monday.
 - Dedupe on GH Archive event `id`.
-- **Response time uses payload timestamps**, not the event's top-level `created_at`: compare `payload.comment.created_at` (or review time) against `payload.issue.created_at` / `payload.pull_request.created_at`. In a sample event the top-level `created_at` was ~34 min later than the real action. Re-check across a larger sample and record the result in `docs/data_model.md`.
+- **Response time uses payload timestamps**, not the event's top-level `created_at`: compare `payload.comment.created_at` (or review time) against `payload.issue.created_at` / `payload.pull_request.created_at`. Checked on the 2023-11-01 raw data: the top-level `created_at` is within 0-2 s of the payload time for all five types, with rare large outliers, so payload times are the safe choice (a June 2025 sample showed a ~34 min gap, so re-check if the range moves to 2025). Details in `docs/data_model.md` section 5.
 - Join issue/PR items on `(repo_id, item_number)`, not on `issue.id` / `pull_request.id` (they differ between PR events and comment events).
 - Top-3 ties are sorted alphabetically by login. The share value is the same either way, this only affects which names are displayed.
 - Keep a **manifest** of expected hours: download status, size, checksum. Missing hours are recorded, never silently skipped.
