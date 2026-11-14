@@ -10,7 +10,7 @@ A big data pipeline that turns public GitHub activity ([GH Archive](https://www.
 
 The data is a replay of historical GH Archive files (simulated streaming), not live. Scope and definitions come from `big_data_project_proposal.pdf`.
 
-**Status:** the Docker stack, Postgres schema, connection checks and the ingest pipeline work. The batch metric job works (one day of data ingested so far). The streaming job and the real dashboard are not built yet (see [Phase 2 in the plan](PROJECT_PLAN.md#phase-2-build)).
+**Status:** the Docker stack, Postgres schema, connection checks and the ingest pipeline work. The batch metric job and a first dashboard work (one day of data ingested so far). The streaming job is not built yet (see [Phase 2 in the plan](PROJECT_PLAN.md#phase-2-build)).
 
 ## Documents
 
