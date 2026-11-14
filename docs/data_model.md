@@ -9,6 +9,8 @@ Field paths marked **(verify)** were not confirmed against real events yet. Chec
 - `manifest` (one row per expected hour, covers **all** hours, filtered or not):
   `hour_utc, url, http_status, original_bytes, sha256, kept_events, downloaded_at`
 - Known gap: 2025-06-12 hours 17 and 18 (HTTP 404). Recorded, not skipped silently.
+- **Written by `make ingest`.** Events: `raw/year=YYYY/month=MM/day=DD/hour=HH.json.gz` (lines are exactly as GH Archive wrote them, only cohort repos, every event type). Manifest: `raw/_manifest/year=YYYY/month=MM/day=DD/hour=HH.json`, one small object per hour with `hour_utc, url, http_status, original_bytes, original_sha256, total_events, kept_events, kept_bytes, s3_key, cohort_size, downloaded_at, seconds`. A 404 hour has a manifest record with `http_status` 404 and no events object. Cohort = `sample/repos.csv` (5,000 repos).
+- Validated on 2023-11-01: 45,067 events, identical event ids to Simon's `events/year=2023/month=11` Parquet for that day.
 
 ## 2. Clean event schema (Spark DataFrame, and the Postgres `events` table)
 

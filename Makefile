@@ -9,7 +9,7 @@ RUN := $(COMPOSE) run --rm spark-app
 SUBMIT := /opt/spark/bin/spark-submit
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs ps psql reset-db smoke smoke-db smoke-pg smoke-s3 test lint demo-fast demo-live
+.PHONY: help up down logs ps psql reset-db ingest smoke smoke-db smoke-pg smoke-s3 test lint demo-fast demo-live
 
 help: ## Show this list
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -32,6 +32,9 @@ psql: ## Open a psql shell in the database
 
 reset-db: ## Delete the database volume (re-runs db/init.sql on next `make up`)
 	$(COMPOSE) down -v
+
+ingest: ## Download GH Archive hours, keep cohort repos, upload to S3 raw/. Usage: make ingest ARGS="--start 2023-11-01 --end 2023-11-01"
+	$(AWS_ENV) && $(COMPOSE) run --rm --no-deps spark-app python3 -m src.ingest.run $(ARGS)
 
 smoke: smoke-db smoke-pg smoke-s3 ## Run all connection checks
 

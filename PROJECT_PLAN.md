@@ -88,7 +88,7 @@ AWS SDK v2 `bundle` 2.35.4, `analyticsaccelerator-s3` 1.3.1 (a compile dependenc
 | Dashboard | `streamlit==1.67.0`, `plotly==7.1.0` |
 | Config | plain environment variables via `src/common/settings.py` (no extra library) |
 | Tests / lint | `pytest==9.2.0`, `ruff==0.17.5` |
-| Ingest (Simon, not added yet) | `httpx` or `requests`, `boto3`, `hashlib` (stdlib) |
+| Ingest | `requests==2.34.2`, `boto3==1.44.3`, `hashlib` and `zlib` (stdlib). Runs in the same image as the Spark jobs |
 | Kafka (Milestone 3, not added yet) | `confluent-kafka`, plus the `spark-sql-kafka-0-10_2.13` 4.3.0 jar |
 | Benchmarks (later) | `psutil`, `docker stats` output, plain CSV results |
 
@@ -130,7 +130,7 @@ All published ports bind to `127.0.0.1`. Postgres is not published (use `make ps
 gh-repo-health-monitor/
   PROJECT_PLAN.md            <- this file
   README.md                  <- how to run (required deliverable)
-  Makefile                   <- make up / down / smoke / test / lint / psql / reset-db
+  Makefile                   <- make up / down / ingest / smoke / test / lint / psql / reset-db
   docker-compose.yml
   big_data_project_proposal.pdf
   .env.example  .dockerignore  .gitignore
@@ -146,7 +146,7 @@ gh-repo-health-monitor/
     benchmarks/              <- CSVs + notes (later)
   src/
     common/                  <- settings.py, spark.py (SparkSession builder). Later: bots.txt, repos.txt, shared parse/filter helpers
-    ingest/                  <- Simon: download GH Archive, filter cohort, write manifest, upload raw to S3 (plain Python)
+    ingest/                  <- gharchive.py (pure helpers, tested) + run.py (download, filter to cohort, upload to S3 raw/, manifest). Plain Python, `make ingest`
     batch/                   <- Spark batch job: the 3 metrics from raw. Milestone 1, also the reference for checking streaming
     streaming/               <- Spark Structured Streaming app (clean + metrics). Milestone 2
     dashboard/               <- Streamlit app (placeholder reads Postgres row counts today)
@@ -161,7 +161,8 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done. Update this as you go.
 
 ### Phase 1: Profile and Specify
 - [x] GitHub repo, AWS S3 bucket (`bigdata-gh-health-c54ygc`), IAM user for Simon, 30-day window picked (June 2025)
-- [~] Ingestion: pull GH Archive hours, build manifest (Simon)
+- [x] Ingest pipeline (`make ingest`, `src/ingest/`): streams GH Archive hours, keeps only cohort repos, uploads gzipped JSONL to `raw/`, writes a manifest record per hour. Validated on 2023-11-01: 45,067 events, 100% identical to Simon's Parquet for that day
+- [ ] Run the ingest over the agreed date range (see Section 10, "Raw data range")
 - [ ] 7-day feasibility study: event fields, source coverage, storage needs, event volume
 - [ ] Choose 100 repos (varied activity levels, some similar-purpose pairs for comparison)
 - [ ] Confirm the **(verify)** field paths in `docs/data_model.md` against real events
@@ -181,7 +182,7 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done. Update this as you go.
 - [x] Settings and SparkSession helper in `src/common/`
 
 **Milestone 1: batch**
-- [ ] Ingest: cohort filter (keep `PushEvent` too), validation, manifest, upload to S3 `raw/` (Simon)
+- [x] Ingest: cohort filter, validation, manifest, upload to S3 `raw/` (built, see Phase 1). It keeps every event type for cohort repos, so `PushEvent` is included
 - [ ] Spark batch job: parse raw JSON, UTC, dedupe, bot flag, compute the 3 indicators, upsert into Postgres (plus the `events` table)
 - [ ] Dashboard: repo comparison, over-time view, links to supporting events, data-quality labels
 - [ ] Review flags (only after batch results exist and look right)
@@ -240,10 +241,12 @@ Resolve open items in Phase 1 and record the answer here.
 |----------|---------|--------|
 | 30-day window dates | Moved to pre-drop data (GH Archive volume fell ~90% by late 2025, see Section 11) | **2025-06-01 to 2025-06-30 (UTC)**, provisional. Availability check: 718/720 hourly files exist, 2025-06-12 hours 17 and 18 return 404. Record these as a manifest gap. ~56 GB compressed raw for the full window |
 | Repo cohort | TBD | **100 is the starting size, more repos welcome** if the pipeline handles them. List not chosen yet |
+| Data Simon uploaded (found 2026-11-14) | Different shape from this plan | `events/year=/month=/events.parquet`: already-flattened events (22 columns) for **8 months, 2023-11 to 2024-06** (~0.83-1.14M events/month), for a **5,000-repo cohort** chosen from a Nov 2023 census (`census/census-2023-11.parquet`, 10.2M repos). `sample/repos.csv` is the cohort (stratified by activity, 27 seeds), `sample/seeds.csv` has **27 hand-labeled repos** (8 abandoned, 8 thriving, 7 mature-stable, 1 at-risk, 3 hard cases) with evidence. `test/` is a one-day fixture. These seeds are ground truth for the metric-validity test and the case studies. Open: his schema has event time and item creation time but no per-comment timestamp, no commit sha/message (only hashed commit authors), so the commits drill-down needs a different source or must change. It does have `author_association` (OWNER/MEMBER/CONTRIBUTOR...), `merged`, `release_tag` |
+| Raw data range | Which dates to ingest into `raw/` | **Open.** The pipeline is built and validated on 2023-11-01. A day takes ~5 min with 4 workers (network-bound, ~46 MB of cohort data per day in S3). Full 8 months is ~243 days, roughly 570 GB downloaded and ~11 GB stored, hours of runtime. Suggested: start with Nov 2023 (30 days), try `--workers 12` |
 | Lateness allowance / watermark | From feasibility study | |
 | Response-tracking horizon | From feasibility study | |
 | Object store | MinIO vs. real S3 | **Real AWS S3 (decided).** One of the main reasons: the team has ~$100 in AWS free credits (stated by the team, balance not verified). Budget cap ~$15 total. Run heavy Spark jobs in the same region as the bucket to avoid egress. Delete the bucket and close the account after the final demo. **Bucket `bigdata-gh-health-c54ygc`, region `us-east-1`, created 2026-11-13** (public access blocked, SSE-S3 encryption, lifecycle rule aborts incomplete multipart uploads after 2 days). Prefixes: `raw/` (cohort events + manifest), `commits/` (Parquet commit table), `checkpoints/`. No MinIO |
-| Raw data: filter on ingest or keep full raw | Filter vs. keep everything | **Filter on ingest** (recommended, confirm with Simon): keep the 7-day feasibility data in full (~13 GB), then for the 30-day pilot keep only cohort repos and the 5 event types plus `PushEvent`, and record every hour in the manifest. The original files can be re-downloaded from GH Archive at no cost |
+| Raw data: filter on ingest or keep full raw | Filter vs. keep everything | **Filter on ingest (decided, built, validated).** `make ingest` streams each hourly archive (nothing stored locally), keeps every event for cohort repos, and uploads it unchanged as gzipped JSONL to `raw/year=/month=/day=/hour=.json.gz`. It writes a manifest record per hour to `raw/_manifest/...` (URL, HTTP status, original size and SHA-256, total and kept event counts, S3 key), so gaps (404s) are recorded, never skipped silently. Resumable: hours with a manifest are skipped. Cohort comes from `sample/repos.csv`. The original files stay available from GH Archive at no cost |
 | Kafka | Keep vs. drop (Spark reads S3 files directly) | **Kept in the draft, built last** (Milestone 3). Not required at this data size, included to make the project a fuller big data pipeline. Everything downstream of ingest is identical either way |
 | Dashboard | Streamlit vs. Grafana vs. FastAPI + React | **Streamlit (decided).** Python-only, one container, reads Postgres directly (plus read-only S3 for the commits table once built). A custom frontend can be layered on later without touching the pipeline |
 | API layer (FastAPI) | REST API between Postgres and the UI vs. direct | **No FastAPI (decided).** Add only if a non-Streamlit client appears |
