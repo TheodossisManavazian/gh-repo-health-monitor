@@ -67,6 +67,7 @@ services:
       SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-2g}
     volumes:
       - ./src:/app/src:ro
+      - ./data:/data:ro  # local sample data (src/devdata), workers read the same paths as the driver
     # scale for benchmarks: docker compose up -d --scale spark-worker=4
 
   # One-off runner for jobs and smoke tests: `docker compose run --rm spark-app <cmd>`
@@ -81,6 +82,7 @@ services:
     environment: *job-env
     volumes:
       - ./src:/app/src
+      - ./data:/data:ro
 
   dashboard:
     build:

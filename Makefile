@@ -9,7 +9,7 @@ RUN := $(COMPOSE) run --rm spark-app
 SUBMIT := /opt/spark/bin/spark-submit
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs ps psql reset-db ingest batch smoke smoke-db smoke-pg smoke-s3 test lint demo-fast demo-live
+.PHONY: help up down logs ps psql reset-db ingest batch smoke smoke-db smoke-pg smoke-s3 batch-local sample-data test lint demo-fast demo-live
 
 help: ## Show this list
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -38,6 +38,12 @@ ingest: ## Download GH Archive hours, keep cohort repos, upload to S3 raw/. Usag
 
 batch: ## Run the Spark batch job over raw/ and write Postgres. Usage: make batch ARGS="--start 2023-11-01 --end 2023-11-01" (add --dry-run to skip writing)
 	$(AWS_ENV) && $(RUN) $(SUBMIT) src/batch/job.py $(ARGS)
+
+sample-data: ## Generate fake GH Archive data under data/sample (no AWS needed)
+	python3 -m src.devdata.generate_sample
+
+batch-local: ## Like `make batch` but reads data/sample instead of S3. Usage: make batch-local ARGS="--start 2023-10-16 --end 2023-11-12"
+	$(RUN) $(SUBMIT) src/batch/job.py --input-base file:///data/sample/raw/ --cohort file:///data/sample/repos.csv $(ARGS)
 
 smoke: smoke-db smoke-pg smoke-s3 ## Run all connection checks
 
