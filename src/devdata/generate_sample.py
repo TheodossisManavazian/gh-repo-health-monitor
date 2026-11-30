@@ -2,6 +2,7 @@
 
     python3 -m src.devdata.generate_sample                 # writes data/sample/{raw/,repos.csv}
     make batch-local ARGS="--start 2023-10-16 --end 2023-11-12"
+    make sample-data-faults                                # same data plus injected arrival faults, see inject_faults
 
 Standard library only. Output is deterministic for a given seed. Repos get different behaviours (busy, quiet,
 dormant, one-person, slow to respond) so every dashboard state has something to show.
@@ -12,8 +13,9 @@ import csv
 import gzip
 import json
 import random
+import shutil
 import zlib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -33,6 +35,14 @@ REPOS = [
     ("sample-org/new-project", 3.5, 8, 0.7, 25, 0.25),
 ]
 BASE_ID = 1_000_000
+
+QUALIFYING = {
+    "PullRequestEvent": "opened",
+    "IssuesEvent": "opened",
+    "IssueCommentEvent": "created",
+    "PullRequestReviewEvent": "created",
+    "PullRequestReviewCommentEvent": "created",
+}
 
 
 def _iso(dt: datetime) -> str:
@@ -154,27 +164,116 @@ class Builder:
         self.events += extra
 
 
+def _hour(event: dict) -> datetime:
+    return datetime.strptime(event["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(minute=0, second=0, tzinfo=UTC)
+
+
+def inject_faults(files: dict[datetime, list[dict]], count: int, lateness_hours: int, seed: int, end: datetime) -> dict:
+    """Move or copy human qualifying events into LATER hourly files, so the streaming replay sees them arrive late.
+
+    out_of_order  moved `lateness_hours` files later. Still inside the watermark allowance: must be counted.
+    duplicate     copied one file later (same event id twice). Must be counted once.
+    too_late      moved `lateness_hours + 2` files later and only kept if the watermark has certainly passed the event
+                  by then (checked against the newest event time in the earlier files). The streaming app must drop
+                  it, so the comparison leaves these out of the batch input.
+
+    Uses its own random stream, so the base data is the same with or without injection. `files` is changed in place.
+    Returns the manifest (kinds -> event ids) that `make compare` reads.
+    """
+    rng = random.Random(seed)
+    candidates = sorted(
+        (e for events in files.values() for e in events
+         if QUALIFYING.get(e["type"]) == e["payload"].get("action") and not e["actor"]["login"].endswith("[bot]")),
+        key=lambda e: e["id"],
+    )
+    rng.shuffle(candidates)
+    one = timedelta(hours=1)
+    shifts = {"out_of_order": max(1, lateness_hours), "duplicate": 1, "too_late": lateness_hours + 2}
+    chosen: dict[str, list[dict]] = {kind: [] for kind in shifts}
+    pool = iter(candidates)
+
+    def target(event: dict, kind: str) -> datetime:
+        return _hour(event) + shifts[kind] * one
+
+    for kind in ("out_of_order", "duplicate"):
+        for event in pool:
+            if target(event, kind) < end:
+                chosen[kind].append(event)
+                if len(chosen[kind]) == count:
+                    break
+    for event in chosen["out_of_order"]:
+        files[_hour(event)].remove(event)
+        files[target(event, "out_of_order")].append(event)
+    for event in chosen["duplicate"]:
+        files[target(event, "duplicate")].append(dict(event))
+
+    # an event the base data also repeats on time would still be counted, so it cannot be a "too late" one
+    seen = Counter(e["id"] for events in files.values() for e in events)
+
+    def is_late(event: dict) -> bool:
+        """The watermark is (newest event time in the earlier files) - lateness: the event must be older than that."""
+        earlier = [e["created_at"] for h, evs in files.items() if h < target(event, "too_late") for e in evs]
+        if not earlier:
+            return False
+        limit = datetime.strptime(max(earlier), "%Y-%m-%dT%H:%M:%SZ") - timedelta(hours=lateness_hours)
+        return datetime.strptime(event["created_at"], "%Y-%m-%dT%H:%M:%SZ") < limit
+
+    late: list[dict] = []
+    for event in pool:
+        if len(late) == count:
+            break
+        if target(event, "too_late") >= end or seen[event["id"]] != 1:
+            continue
+        files[_hour(event)].remove(event)  # out of its file first, so it cannot vouch for its own lateness
+        if is_late(event):
+            late.append(event)
+        else:
+            files[_hour(event)].append(event)  # quiet hours: the watermark would not pass it
+    for event in list(late):  # a later removal can lower the newest time an earlier pick relied on: check again
+        if not is_late(event):
+            late.remove(event)
+            files[_hour(event)].append(event)
+    for event in late:
+        files[target(event, "too_late")].append(event)
+    chosen["too_late"] = late
+    return {
+        "lateness_hours": lateness_hours,
+        "kinds": {
+            kind: {"shift_hours": shifts[kind], "event_ids": sorted(e["id"] for e in events)}
+            for kind, events in chosen.items()
+        },
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--start", type=date.fromisoformat, default=date(2023, 10, 16))
     ap.add_argument("--end", type=date.fromisoformat, default=date(2023, 11, 12))
     ap.add_argument("--out", type=Path, default=Path("data/sample"))
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--inject-faults", type=int, default=0, metavar="N", help="N events of each fault kind, see inject_faults")
+    ap.add_argument("--lateness-hours", type=int, help="the streaming lateness allowance, in hours (needed with --inject-faults)")
     args = ap.parse_args()
+    if args.inject_faults and args.lateness_hours is None:
+        ap.error("--inject-faults needs --lateness-hours (streaming.lateness in config/config.yaml)")
 
     b = Builder(args.seed, args.start, args.end)
     for i, spec in enumerate(REPOS):
         b.repo(i, *spec)
     b.noise()
 
-    by_hour: dict[str, list[dict]] = defaultdict(list)
+    files: dict[datetime, list[dict]] = defaultdict(list)
     for e in b.events:
-        t = datetime.strptime(e["created_at"], "%Y-%m-%dT%H:%M:%SZ")
-        by_hour[f"year={t:%Y}/month={t:%m}/day={t:%d}/hour={t:%H}.json.gz"].append(e)
+        files[_hour(e)].append(e)
+    manifest = inject_faults(files, args.inject_faults, args.lateness_hours, args.seed + 1, b.end) if args.inject_faults else None
 
     raw = args.out / "raw"
-    for rel, events in sorted(by_hour.items()):  # oldest hour first, so file times follow event time (streaming replays by file time)
-        path = raw / rel
+    shutil.rmtree(raw, ignore_errors=True)  # generator-owned: files from an earlier run must not leak into this one
+    (args.out / "injected.json").unlink(missing_ok=True)
+    for hour, events in sorted(files.items()):  # oldest hour first, so file times follow event time (streaming replays by file time)
+        if not events:
+            continue
+        path = raw / f"year={hour:%Y}/month={hour:%m}/day={hour:%d}/hour={hour:%H}.json.gz"
         path.parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(path, "wt") as f:
             f.writelines(json.dumps(e) + "\n" for e in sorted(events, key=lambda e: e["created_at"]))
@@ -184,7 +283,12 @@ def main() -> None:
         w = csv.writer(f)
         w.writerow(["repo_id", "repo_name"])
         w.writerows((BASE_ID + i, spec[0]) for i, spec in enumerate(REPOS))
-    print(f"wrote {len(b.events):,} events in {len(by_hour)} hourly files + repos.csv under {args.out}")
+    if manifest:
+        (args.out / "injected.json").write_text(json.dumps(manifest, indent=1))
+    n_files = sum(1 for events in files.values() if events)
+    print(f"wrote {len(b.events):,} events in {n_files} hourly files + repos.csv under {args.out}")
+    if manifest:
+        print("injected: " + ", ".join(f"{k}={len(v['event_ids'])}" for k, v in manifest["kinds"].items()) + f" ({args.out}/injected.json)")
 
 
 if __name__ == "__main__":

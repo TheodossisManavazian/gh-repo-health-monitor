@@ -3,6 +3,8 @@
 Shared plumbing: both the batch job and the streaming app start from `parse_events`. The metric math is NOT in here.
 """
 
+from datetime import date, timedelta
+
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.types import LongType, StringType, StructField, StructType
@@ -59,6 +61,12 @@ EVENT_SCHEMA = StructType(
         ),
     ]
 )
+
+
+def input_paths(base: str, start: date, end: date) -> list[str]:
+    """One glob per UTC day, matching what `make ingest` writes: raw/year=/month=/day=/hour=HH.json.gz"""
+    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    return [f"{base}year={d:%Y}/month={d:%m}/day={d:%d}/hour=*.json.gz" for d in days]
 
 
 def _ts(column):

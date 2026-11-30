@@ -9,21 +9,15 @@ Safe to run again: every write is an upsert of the full value.
 
 import argparse
 import sys
-from datetime import date, timedelta
+from datetime import date
 
 from pyspark.sql import functions as F
 
 from src.batch.metrics import response_metrics, weekly_activity
-from src.common.events import EVENT_SCHEMA, parse_events
+from src.common.events import EVENT_SCHEMA, input_paths, parse_events
 from src.common.pg import upsert
 from src.common.settings import load_settings
 from src.common.spark import build_spark
-
-
-def input_paths(base: str, start: date, end: date) -> list[str]:
-    """One glob per UTC day, matching what `make ingest` writes: raw/year=/month=/day=/hour=HH.json.gz"""
-    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
-    return [f"{base}year={d:%Y}/month={d:%m}/day={d:%d}/hour=*.json.gz" for d in days]
 
 
 def main(argv: list[str] | None = None) -> int:

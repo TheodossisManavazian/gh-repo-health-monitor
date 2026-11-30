@@ -93,6 +93,23 @@ make stream                        # keep running and pick up new files
 
 The app replays the hourly files under `raw/` one per micro-batch, in file-modification-time order, and upserts provisional values into the same tables the batch job writes. Weeks become `final` when the watermark passes their end. After a wiped database, also clear the checkpoints (`make reset-db` does both for the local volume). Files must be created in hour order: `make sample-data` does this, and an S3 ingest does not guarantee it (see the plan, Milestone 3).
 
+## Comparing Batch and Streaming
+
+`make compare` recomputes the three indicators with the batch code from the same raw files and compares them with what the streaming app wrote to Postgres. It writes nothing. Use a database that holds streaming output only, because `make batch` writes the same tables.
+
+```bash
+make sample-data-faults                  # sample data plus injected faults, writes data/sample/injected.json
+make reset-db && make up                 # empty tables, empty checkpoints
+make stream-local ARGS="--once"
+make compare-local ARGS="--start 2023-10-16 --end 2023-11-12"
+```
+
+- **Result:** exit code 0 and `PASS` when there are no differences, 1 and `FAIL` otherwise. `--report out.csv` writes every difference, `--limit N` sets how many are printed.
+- **Compared:** contributors, total and top-3 actions, top-3 share, low-volume flag, items opened, answered, median response time. Zero-activity weeks are ignored on both sides, and `status` is not compared.
+- **Cutoff differences:** the split between unanswered and not-yet-eligible (and the 7-day fraction) depends on when follow-up is measured to. If everything else agrees they are listed as `cutoff` and only fail with `--strict`.
+- **Injected faults:** `make sample-data-faults FAULTS=25` adds that many events of each kind: duplicated across two files, out of order but inside the lateness allowance (must be counted), and too late (the streaming app must drop them, so `make compare-local` leaves them out of the batch input). The lateness comes from `streaming.lateness` in `config/config.yaml`. Running `make sample-data` again removes the faults.
+- **S3:** `make compare ARGS="--start ... --end ..."`, with the same day range the stream replayed.
+
 ## Commands
 
 Run `make help` for the full list.
@@ -109,6 +126,9 @@ Run `make help` for the full list.
 | `make batch-local ARGS="--start 2023-10-16 --end 2023-11-12"` | Same as `make batch`, but reads `data/sample/` instead of S3. See [Working without AWS](#working-without-aws-sample-data) |
 | `make stream-local ARGS="--once"` | Streaming app over `data/sample/`, local mode, checkpoints in the `checkpoints` volume |
 | `make stream ARGS="--once"` | Streaming app over S3 `raw/`, checkpoints on S3. Omit `--once` to keep running |
+| `make sample-data-faults` | `make sample-data` plus duplicated, out-of-order and too-late events (`FAULTS=25` of each) |
+| `make compare-local ARGS="--start ... --end ..."` | Streaming results in Postgres vs. the batch answer key, over `data/sample/` |
+| `make compare ARGS="--start ... --end ..."` | The same over S3 `raw/` |
 | `make smoke` | All connection checks (`smoke-db`, `smoke-pg`, `smoke-s3`) |
 | `make test` / `make lint` | pytest / ruff, run inside the Spark image |
 | `make demo-fast` / `make demo-live` | Not built yet (placeholders) |

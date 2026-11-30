@@ -5,11 +5,15 @@ COMPOSE ?= docker compose
 # Needs a working `aws sts get-caller-identity` on the host. Nothing is written to disk.
 AWS_ENV := eval "$$(aws configure export-credentials --format env)"
 
+# streaming.lateness from config/config.yaml, in whole hours (used to place injected late events)
+LATENESS_HOURS := $(shell sed -n 's/^ *lateness: *\([0-9][0-9]*\) hour.*/\1/p' config/config.yaml)
+FAULTS ?= 25
+
 RUN := $(COMPOSE) run --rm spark-app
 SUBMIT := /opt/spark/bin/spark-submit
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs ps psql reset-db ingest batch smoke smoke-db smoke-pg smoke-s3 batch-local stream stream-local sample-data test lint demo-fast demo-live
+.PHONY: help up down logs ps psql reset-db ingest batch smoke smoke-db smoke-pg smoke-s3 batch-local stream stream-local sample-data sample-data-faults compare compare-local test lint demo-fast demo-live
 
 help: ## Show this list
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -47,6 +51,15 @@ stream-local: ## Streaming app over data/sample, local mode, checkpoints in the 
 
 sample-data: ## Generate fake GH Archive data under data/sample (no AWS needed)
 	python3 -m src.devdata.generate_sample
+
+sample-data-faults: ## Like sample-data, plus events that arrive duplicated, out of order and too late (data/sample/injected.json). Usage: make sample-data-faults FAULTS=25
+	python3 -m src.devdata.generate_sample --inject-faults $(FAULTS) --lateness-hours $(LATENESS_HOURS) $(ARGS)
+
+compare: ## Check streaming results in Postgres against the batch answer key (S3 raw/). Usage: make compare ARGS="--start 2023-11-01 --end 2023-11-30"
+	$(AWS_ENV) && $(RUN) $(SUBMIT) src/compare/run.py $(ARGS)
+
+compare-local: ## Like `make compare` but reads data/sample (uses data/sample/injected.json if present). Usage: make compare-local ARGS="--start 2023-10-16 --end 2023-11-12"
+	$(RUN) $(SUBMIT) src/compare/run.py --input-base file:///data/sample/raw/ --cohort file:///data/sample/repos.csv $(if $(wildcard data/sample/injected.json),--injected /data/sample/injected.json) $(ARGS)
 
 batch-local: ## Like `make batch` but reads data/sample instead of S3. Usage: make batch-local ARGS="--start 2023-10-16 --end 2023-11-12"
 	$(RUN) $(SUBMIT) src/batch/job.py --input-base file:///data/sample/raw/ --cohort file:///data/sample/repos.csv $(ARGS)
