@@ -36,9 +36,9 @@ def test_share_note_explains_when_the_share_is_not_a_signal():
 
 def test_flags_label_data_quality():
     assert flags("final", False, 50) == []
-    assert flags("provisional", False, 50) == ["provisional"]
-    assert flags("provisional", True, 4) == ["low volume", "provisional"]
-    assert flags("final", True, 0) == ["no activity"]  # zero activity is not just "low volume"
+    assert flags("provisional", False, 50) == ["Provisional"]
+    assert flags("provisional", True, 4) == ["Low Volume", "Provisional"]
+    assert flags("final", True, 0) == ["No Activity"]  # zero activity is not just "low volume"
 
 
 def test_week_label_and_links():

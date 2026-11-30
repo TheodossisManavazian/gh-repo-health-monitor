@@ -49,12 +49,30 @@ make lint                 # ruff
 
 | URL | What |
 |---|---|
-| http://localhost:8501 | Streamlit dashboard (placeholder: shows table row counts) |
+| http://localhost:8501 | Streamlit dashboard |
 | http://localhost:8080 | Spark master UI |
 
 All published ports bind to `127.0.0.1` only. Postgres is not published to the host, so use `make psql` to open a shell in it.
 
 The first `make up` is slow (large jars). Later runs use the Docker cache.
+
+## Working without AWS (sample data)
+
+To get a populated dashboard with no AWS access, generate fake GH Archive data and run the batch job against it:
+
+```bash
+make up
+make sample-data                                              # writes data/sample/ (needs only python3 on the host)
+make batch-local ARGS="--start 2023-10-16 --end 2023-11-12"   # same job as `make batch`, reads data/sample/ instead of S3
+```
+
+Then open http://localhost:8501.
+
+- **What it generates:** 12 repos over four full weeks (2023-10-16 to 2023-11-12) with different behaviours: busy, quiet, dormant, one-person and slow to respond. It also adds bot replies, duplicate events, other event types and non-cohort repos, to exercise the filtering and dedupe. Output is deterministic (`--seed`).
+- **Layout:** `data/sample/raw/year=/month=/day=/hour=HH.json.gz` plus `data/sample/repos.csv`, the same shape `make ingest` writes. `data/` is gitignored and mounted read-only into the Spark containers.
+- **Date range:** pass the range the data covers. Weeks that the range doesn't fully cover show as provisional.
+- **Mixing with real data:** sample repo ids are 1000000 to 1000011. Rows from `make batch-local` and `make batch` end up in the same tables. To start clean, run `make reset-db` and then `make up`.
+- **Options:** `python3 -m src.devdata.generate_sample --help` (date range, seed, output directory).
 
 ## Commands
 
@@ -68,6 +86,8 @@ Run `make help` for the full list.
 | `make reset-db` | Delete the database volume. `db/init.sql` runs again on the next `make up` |
 | `make ingest ARGS="--start 2023-11-01 --end 2023-11-01"` | Download GH Archive hours, keep only the cohort repos, upload to `s3://<bucket>/raw/` with a manifest. Resumable. About 5 min per day with 4 workers (`--workers N`) |
 | `make batch ARGS="--start 2023-11-01 --end 2023-11-01"` | Spark batch job: read `raw/`, compute the three indicators, upsert into Postgres. Add `--dry-run` to print without writing. Safe to rerun |
+| `make sample-data` | Generate fake GH Archive data under `data/sample/`. No AWS needed |
+| `make batch-local ARGS="--start 2023-10-16 --end 2023-11-12"` | Same as `make batch`, but reads `data/sample/` instead of S3. See [Working without AWS](#working-without-aws-sample-data) |
 | `make smoke` | All connection checks (`smoke-db`, `smoke-pg`, `smoke-s3`) |
 | `make test` / `make lint` | pytest / ruff, run inside the Spark image |
 | `make demo-fast` / `make demo-live` | Not built yet (placeholders) |
@@ -78,7 +98,7 @@ Run `make help` for the full list.
 
 | Path | Contents |
 |---|---|
-| `src/` | All code. `ingest/`, `batch/`, `streaming/`, `dashboard/`, `common/`, `smoke/`, `tests/` |
+| `src/` | All code. `ingest/`, `batch/`, `streaming/`, `dashboard/`, `common/`, `devdata/` (sample-data generator), `smoke/`, `tests/` |
 | `docker/` | Dockerfiles for the Spark and dashboard images |
 | `db/` | `init.sql`, the Postgres schema (runs once, when the volume is first created) |
 | `docs/` | Data model and, later, feasibility notes and benchmark results |
