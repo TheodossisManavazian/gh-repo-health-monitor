@@ -10,7 +10,7 @@ A big data pipeline that turns public GitHub activity ([GH Archive](https://www.
 
 The data is a replay of historical GH Archive files (simulated streaming), not live. Scope and definitions come from `big_data_project_proposal.pdf`.
 
-**Status:** the Docker stack, Postgres schema, connection checks and the ingest pipeline work. The batch metric job and a first dashboard work (one day of data ingested so far). The streaming job is not built yet (see [Phase 2 in the plan](PROJECT_PLAN.md#phase-2-build)).
+**Status:** the Docker stack, Postgres schema, connection checks and the ingest pipeline work. The batch metric job and a first dashboard work (one day of data ingested so far). The Spark streaming app is written and under test against the batch results. Kafka is not built yet (see [Phase 2 in the plan](PROJECT_PLAN.md#phase-2-build)).
 
 ## Documents
 
@@ -74,6 +74,25 @@ Then open http://localhost:8501.
 - **Mixing with real data:** sample repo ids are 1000000 to 1000011. Rows from `make batch-local` and `make batch` end up in the same tables. To start clean, run `make reset-db` and then `make up`.
 - **Options:** `python3 -m src.devdata.generate_sample --help` (date range, seed, output directory).
 
+## Configuration
+
+All tunable values live in one file, [`config/config.yaml`](config/config.yaml): S3 bucket and prefixes, Postgres, Spark master, ingest workers and retries, the low-volume threshold, and the streaming settings (lateness, response horizon, micro-batch size, trigger interval, shuffle partitions). Values can refer to each other (`${s3.bucket}`), so composed values like the raw-data address follow the bucket.
+
+- **Overrides:** an environment variable wins over the file. The overridable names (`S3_BUCKET`, `POSTGRES_HOST`, `STREAM_LATENESS`, ...) are listed in `ENV_OVERRIDES` in `src/common/settings.py`. docker-compose passes them through only when set.
+- **Another file:** `GHH_CONFIG=/path/to/file.yaml`.
+- **Postgres container:** it reads its database name and credentials from `.env`, not from the YAML. Change them in both places.
+- **Command-line flags** on the jobs (`--workers`, `--input-base`, `--max-files-per-trigger`, ...) override the file for one run.
+
+## Streaming
+
+```bash
+make stream-local ARGS="--once"    # sample data, local checkpoints, process every file then stop
+make stream ARGS="--once"          # S3 raw/, checkpoints on S3
+make stream                        # keep running and pick up new files
+```
+
+The app replays the hourly files under `raw/` one per micro-batch, in file-modification-time order, and upserts provisional values into the same tables the batch job writes. Weeks become `final` when the watermark passes their end. After a wiped database, also clear the checkpoints (`make reset-db` does both for the local volume). Files must be created in hour order: `make sample-data` does this, and an S3 ingest does not guarantee it (see the plan, Milestone 3).
+
 ## Commands
 
 Run `make help` for the full list.
@@ -88,6 +107,8 @@ Run `make help` for the full list.
 | `make batch ARGS="--start 2023-11-01 --end 2023-11-01"` | Spark batch job: read `raw/`, compute the three indicators, upsert into Postgres. Add `--dry-run` to print without writing. Safe to rerun |
 | `make sample-data` | Generate fake GH Archive data under `data/sample/`. No AWS needed |
 | `make batch-local ARGS="--start 2023-10-16 --end 2023-11-12"` | Same as `make batch`, but reads `data/sample/` instead of S3. See [Working without AWS](#working-without-aws-sample-data) |
+| `make stream-local ARGS="--once"` | Streaming app over `data/sample/`, local mode, checkpoints in the `checkpoints` volume |
+| `make stream ARGS="--once"` | Streaming app over S3 `raw/`, checkpoints on S3. Omit `--once` to keep running |
 | `make smoke` | All connection checks (`smoke-db`, `smoke-pg`, `smoke-s3`) |
 | `make test` / `make lint` | pytest / ruff, run inside the Spark image |
 | `make demo-fast` / `make demo-live` | Not built yet (placeholders) |
@@ -98,6 +119,7 @@ Run `make help` for the full list.
 
 | Path | Contents |
 |---|---|
+| `config/` | `config.yaml`, the central configuration |
 | `src/` | All code. `ingest/`, `batch/`, `streaming/`, `dashboard/`, `common/`, `devdata/` (sample-data generator), `smoke/`, `tests/` |
 | `docker/` | Dockerfiles for the Spark and dashboard images |
 | `db/` | `init.sql`, the Postgres schema (runs once, when the volume is first created) |

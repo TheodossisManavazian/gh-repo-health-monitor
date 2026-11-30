@@ -31,8 +31,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--start", type=date.fromisoformat, required=True, help="first UTC day, YYYY-MM-DD")
     ap.add_argument("--end", type=date.fromisoformat, required=True, help="last UTC day (inclusive), YYYY-MM-DD")
-    ap.add_argument("--input-base", default=s.s3a_uri(s.s3_raw_prefix), help="where the raw events live")
-    ap.add_argument("--cohort", default=s.s3a_uri("sample/repos.csv"), help="cohort CSV with repo_id, repo_name")
+    ap.add_argument("--input-base", default=s.raw_uri, help="where the raw events live")
+    ap.add_argument("--cohort", default=s.cohort_uri, help="cohort CSV with repo_id, repo_name")
     ap.add_argument("--dry-run", action="store_true", help="compute and print, do not write to Postgres")
     args = ap.parse_args(argv)
     if args.end < args.start:

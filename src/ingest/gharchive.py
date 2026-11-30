@@ -6,8 +6,6 @@ import zlib
 from collections.abc import Iterable, Iterator
 from datetime import UTC, date, datetime, timedelta
 
-BASE_URL = "https://data.gharchive.org"
-
 # Every event line starts like {"id":"..","type":"..","actor":{...},"repo":{"id":123,"name":...
 # so the top-level repo id can be found without parsing the whole (often large) JSON line.
 _REPO_ID = re.compile(rb'"repo":\{"id":(\d+),')
@@ -23,9 +21,9 @@ def hours_between(start: date, end: date) -> list[datetime]:
     return [first + timedelta(hours=i) for i in range(count)]
 
 
-def hour_url(hour: datetime) -> str:
+def hour_url(hour: datetime, base_url: str) -> str:
     """GH Archive does not zero-pad the hour: .../2023-11-01-0.json.gz ... .../2023-11-01-23.json.gz"""
-    return f"{BASE_URL}/{hour:%Y-%m-%d}-{hour.hour}.json.gz"
+    return f"{base_url.rstrip('/')}/{hour:%Y-%m-%d}-{hour.hour}.json.gz"
 
 
 def _partition(hour: datetime) -> str:

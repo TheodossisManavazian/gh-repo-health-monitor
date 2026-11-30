@@ -83,10 +83,10 @@ AWS SDK v2 `bundle` 2.35.4, `analyticsaccelerator-s3` 1.3.1 (a compile dependenc
 | Purpose | Package |
 |---------|---------|
 | Stream/batch processing | `pyspark==4.3.0`. Use `transformWithStateInPandas` for stateful metrics (Python supported in Spark 4.x) |
-| Spark pandas APIs, Parquet | `pandas==2.3.3`, `pyarrow==26.0.1` |
+| Spark pandas APIs, Parquet | `pandas==2.3.3`, `pyarrow==26.0.1`. `transformWithStateInPandas` also needs `grpcio`, `grpcio-status`, `googleapis-common-protos`, `protobuf` (pinned in `requirements-spark.txt`) |
+| Config | `pyyaml==6.0.3`, one file: `config/config.yaml` |
 | Postgres | `psycopg[binary]==3.3.9` (jobs and smoke tests), `sqlalchemy==2.1.8` (dashboard) |
 | Dashboard | `streamlit==1.67.0`, `plotly==7.1.0` |
-| Config | plain environment variables via `src/common/settings.py` (no extra library) |
 | Tests / lint | `pytest==9.2.0`, `ruff==0.17.5` |
 | Ingest | `requests==2.34.2`, `boto3==1.44.3`, `hashlib` and `zlib` (stdlib). Runs in the same image as the Spark jobs |
 | Kafka (Milestone 3, not added yet) | `confluent-kafka`, plus the `spark-sql-kafka-0-10_2.13` 4.3.0 jar |
@@ -115,7 +115,7 @@ All published ports bind to `127.0.0.1`. Postgres is not published (use `make ps
 - Replay is **simulated streaming** from historical files. Label it that way everywhere, and preserve source timestamps.
 - Summaries are **provisional** until their window closes. Late events and long response durations are fixed by batch reconciliation.
 - The **60s** latency target applies to provisional updates, not finalized weekly windows.
-- Response-time tracking is stateful: keyed by `(repo_id, item_number)`. Use `transformWithStateInPandas` (Spark 4.x, supports state variables, timers and TTL eviction), with a bounded response-tracking horizon set by the feasibility study.
+- Response-time tracking is stateful. Use `transformWithStateInPandas` (Spark 4.x, supports state variables, timers and TTL eviction), with a bounded response-tracking horizon set by the feasibility study. **As built**, the state key is `(repo_id, week the items were opened, item type)` and holds a map `item_number -> (opened, author, first response)`, so each micro-batch can write the full weekly aggregate without an item-level table. An item is still identified by `(repo_id, item_number)` inside it.
 - Spark's default 7-day windows start on Thursday. Set an explicit 4-day `startTime` offset so weeks start Monday, in streaming and batch alike.
 - Use Spark watermarks. Set the lateness allowance from the feasibility study.
 - **No exactly-once claim for external writes.** Make Postgres writes replay-safe instead:
@@ -134,6 +134,8 @@ gh-repo-health-monitor/
   docker-compose.yml
   big_data_project_proposal.pdf
   .env.example  .dockerignore  .gitignore
+  config/
+    config.yaml              <- central configuration, every tunable value (env vars override it)
   requirements-spark.txt  requirements-dashboard.txt  requirements-dev.txt   <- pinned
   docker/
     spark/Dockerfile         <- Python 3.12 + Java 17 + pyspark + pinned jars
@@ -148,7 +150,7 @@ gh-repo-health-monitor/
     common/                  <- settings.py, spark.py (SparkSession builder), events.py (raw JSON -> flat events, shared by batch and streaming), pg.py (idempotent Postgres upserts). Later: bots.txt
     ingest/                  <- gharchive.py (pure helpers, tested) + run.py (download, filter to cohort, upload to S3 raw/, manifest). Plain Python, `make ingest`
     batch/                   <- job.py (entry point) + metrics.py (the 3 indicators). Milestone 1, also the reference for checking streaming
-    streaming/               <- Spark Structured Streaming app (clean + metrics). Milestone 2
+    streaming/               <- Spark Structured Streaming app. job.py (entry point, sinks), processors.py (the two stateful processors), logic.py (pure metric math, unit-tested). Milestone 2
     dashboard/               <- Streamlit app (placeholder reads Postgres row counts today)
     smoke/                   <- connection checks: Postgres, Spark->Postgres, Spark->S3
     tests/                   <- pytest unit tests
@@ -188,12 +190,13 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done. Update this as you go.
 - [ ] Review flags (only after batch results exist and look right)
 
 **Milestone 2: streaming**
-- [ ] Streaming implementation of the 3 indicators (`transformWithStateInPandas`), written independently of the batch code
-- [ ] Batch vs. streaming comparison on identical inputs
+- [x] Streaming implementation of the 3 indicators (`src/streaming/`, `make stream` / `make stream-local`): two `transformWithStateInPandas` processors in event-time mode (weekly activity, response tracking), one hourly file per micro-batch, `foreachBatch` upserts of full aggregates, supporting `events` rows, duplicate events ignored inside the state, weeks finalized by timers when the watermark passes them. Metric math is in `src/streaming/logic.py`, written independently of the batch code (8 unit tests). Lateness 1 hour, response horizon 30 days (both provisional, in `config/config.yaml`)
+- [~] Batch vs. streaming comparison on identical inputs. **Done on the sample data** (12 repos, 4 weeks, 1,936 events, 630 hourly files): after the file-order fix, streaming matches batch with 0 differences on contributors, total and top-3 actions, top-3 share, low-volume flag, items opened / answered / unanswered / not-yet-eligible, median response time and the 7-day fraction (79 response rows, 41 activity rows; the 7 batch rows streaming does not emit are zero-activity weeks). Streaming only emits repo-weeks it saw events for, batch writes zero rows for the whole grid. **Still to do:** a `make compare` harness (today this was a manual SQL diff against saved copies of the batch tables), injected duplicate / out-of-order / too-late events, a run on real S3 data, restart and recovery tests, and a latency / throughput measurement. A replay takes about 15 to 20 minutes for 630 files at one file per micro-batch on a laptop in local mode (mostly per-batch overhead)
+- Known gaps in the streaming app: bot filter is still the `[bot]` suffix rule; the replay needs files in hour order (see Milestone 3); streaming `final` means "the week closed" while batch `final` means "7 days of follow-up", so only the numbers are compared, not `status`
 
 **Milestone 3: last**
 - [ ] Commits drill-down: explode `PushEvent` commits to one row each, dedupe on `(repo_id, sha)`, write Parquet partitioned by `repo_id`, show as a table when a repo is selected. Label the time column "pushed at". Drop author emails. Show "N more not listed" when a push exceeds the cap. The dashboard container then needs read-only S3 access
-- [ ] Replay producer (rate-controlled, keyed by repo ID) and Kafka in front of the streaming app
+- [ ] Replay producer (rate-controlled, keyed by repo ID) and Kafka in front of the streaming app. **Must also fix replay order:** the file-stream source used today processes files by modification time, not hour. With a 1-hour watermark, out-of-order files close weeks early and drop events (seen on the sample data, whose files were written in scrambled order, and `make ingest` uploads with concurrent workers so S3 times will not be in hour order either). The producer has to send events in event-time order, partition by repo ID, and the batch-vs-streaming comparison must be rerun on that path
 
 ### Phase 3: Benchmark and Validate
 
@@ -224,7 +227,7 @@ Label any production-scale numbers as **projections**.
 - **Don't change metric definitions** (Section 2) without team sign-off. Propose in a note instead.
 - **Batch and streaming implement the metrics independently**, each from the written definitions in Section 2 and `docs/data_model.md`. That is what makes the correctness comparison meaningful. Share only plumbing (settings, parsing, bot detection, the Monday week-start helper), never the metric math.
 - Keep modules small and testable. Put pure functions in `src/common/` when more than one stage needs them.
-- No hardcoded config. Values live in `.env` (see `.env.example`), `src/common/settings.py`, or text files in `src/common/` (cohort, bots).
+- No hardcoded config. Every tunable value lives in `config/config.yaml`, read through `src/common/settings.py`. Environment variables (`ENV_OVERRIDES` in settings.py) and job flags override it. Text lists (cohort, bots) stay in `src/common/`.
 - Never commit secrets or tokens. Use `.env` and keep `.env.example` current. AWS credentials come from the AWS CLI at run time (`make` exports short-lived ones), never from files in the repo.
 - Use the `make` targets. Run `make smoke` after touching Dockerfiles or jar versions. Run `make test` and `make lint` before declaring done.
 - Spark jar versions are pinned together in `docker/spark/Dockerfile`. Change them together.
@@ -244,8 +247,10 @@ Resolve open items in Phase 1 and record the answer here.
 | Data Simon uploaded (found 2026-11-14) | Different shape from this plan | `events/year=/month=/events.parquet`: already-flattened events (22 columns) for **8 months, 2023-11 to 2024-06** (~0.83-1.14M events/month), for a **5,000-repo cohort** chosen from a Nov 2023 census (`census/census-2023-11.parquet`, 10.2M repos). `sample/repos.csv` is the cohort (stratified by activity, 27 seeds), `sample/seeds.csv` has **27 hand-labeled repos** (8 abandoned, 8 thriving, 7 mature-stable, 1 at-risk, 3 hard cases) with evidence. `test/` is a one-day fixture. These seeds are ground truth for the metric-validity test and the case studies. Open: his schema has event time and item creation time but no per-comment timestamp, no commit sha/message (only hashed commit authors), so the commits drill-down needs a different source or must change. It does have `author_association` (OWNER/MEMBER/CONTRIBUTOR...), `merged`, `release_tag` |
 | Raw data range | Which dates to ingest into `raw/` | **Open.** The pipeline is built and validated on 2023-11-01. A day takes ~5 min with 4 workers (network-bound, ~46 MB of cohort data per day in S3). Full 8 months is ~243 days, roughly 570 GB downloaded and ~11 GB stored, hours of runtime. Suggested: start with Nov 2023 (30 days), try `--workers 12` |
 | Bot filter | `[bot]` suffix only vs. suffix + reviewed list + name heuristics | **Open, needed soon.** The suffix rule alone is not good enough (see Risks). Proposal: a reviewed `src/common/bots.txt` seeded from the accounts found in the data, plus a heuristic for logins ending in `bot`, `-bot`, `robot` or containing `continuous-integration`. Changes the response metrics, so it needs team sign-off |
-| Lateness allowance / watermark | From feasibility study | |
-| Response-tracking horizon | From feasibility study | |
+| Lateness allowance / watermark | From feasibility study | **1 hour (provisional, set 2026-11-29).** `streaming.lateness` in `config/config.yaml`. Revisit with the feasibility study |
+| Response-tracking horizon | From feasibility study | **30 days after the week ends (provisional, set 2026-11-29).** `streaming.response_horizon_days`. State for a week is dropped then |
+| Streaming design (set 2026-11-29) | See the notes in this row | **Source:** file stream over `raw/`, one hourly file per micro-batch (`max_files_per_trigger: 1`), replayed as fast as Spark allows. **Metrics:** all three indicators in `transformWithStateInPandas` (event-time mode), written independently of the batch code. **Output:** `foreachBatch` upserts of the full aggregate into the existing tables, so a batch rerun reconciles streaming rows. **Checkpoints:** S3 `checkpoints/streaming/` by default, `--checkpoint-base` for a local volume (`make stream-local`, local mode). **Bot filter:** still the `[bot]` suffix rule, reviewed list deferred. **Checks:** a `make compare` batch-vs-streaming harness |
+| Configuration | Hydra vs. plain YAML vs. env vars only | **One plain YAML file, `config/config.yaml` (decided 2026-11-29).** Hydra adds CLI overrides and sweeps we do not need, and fights `spark-submit` and Make as entry points. `pyyaml` was already pinned. `${section.key}` references compose values, env vars and job flags override. The Postgres container still reads its credentials from `.env`, since compose cannot read the YAML |
 | Object store | MinIO vs. real S3 | **Real AWS S3 (decided).** One of the main reasons: the team has ~$100 in AWS free credits (stated by the team, balance not verified). Budget cap ~$15 total. Run heavy Spark jobs in the same region as the bucket to avoid egress. Delete the bucket and close the account after the final demo. **Bucket `bigdata-gh-health-c54ygc`, region `us-east-1`, created 2026-11-13** (public access blocked, SSE-S3 encryption, lifecycle rule aborts incomplete multipart uploads after 2 days). Prefixes: `raw/` (cohort events + manifest), `commits/` (Parquet commit table), `checkpoints/`. No MinIO |
 | Raw data: filter on ingest or keep full raw | Filter vs. keep everything | **Filter on ingest (decided, built, validated).** `make ingest` streams each hourly archive (nothing stored locally), keeps every event for cohort repos, and uploads it unchanged as gzipped JSONL to `raw/year=/month=/day=/hour=.json.gz`. It writes a manifest record per hour to `raw/_manifest/...` (URL, HTTP status, original size and SHA-256, total and kept event counts, S3 key), so gaps (404s) are recorded, never skipped silently. Resumable: hours with a manifest are skipped. Cohort comes from `sample/repos.csv`. The original files stay available from GH Archive at no cost |
 | Kafka | Keep vs. drop (Spark reads S3 files directly) | **Kept in the draft, built last** (Milestone 3). Not required at this data size, included to make the project a fuller big data pipeline. Everything downstream of ingest is identical either way |
@@ -270,7 +275,8 @@ Resolve open items in Phase 1 and record the answer here.
 - **GH Archive gaps or format drift:** the manifest and coverage gate catch these. Have a fallback date range.
 - **GH Archive volume dropped after mid-2025.** Same-slot samples (Wed 15:00 UTC): qualifying events 46.9k (Jun 2024), 31.7k (Jun 2025), 22.0k (Nov 2025), 3.4k (Oct 2026). By Nov 2025 `PushEvent` payloads also lost `commits`, `size`, `distinct_size`. Cause unconfirmed. Single-hour samples only. Pilot window is therefore set in June 2025. Do not move it to late 2025 or later without re-checking volume. Fields our metrics use (`actor`, `repo`, `issue`, `comment`) are unchanged.
 - **Raw storage size:** ~56 GB compressed for the 30-day window (~1.9 GB/day). Filter to the cohort early (see Section 10).
-- **Response-time state grows unbounded:** cap with the horizon plus state TTL.
+- **Response-time state grows unbounded:** capped by the 30-day horizon timer, which emits the final row and drops the state.
+- **Replay order (confirmed on sample data, 2026-11-29):** Spark's file source replays files by modification time. When files are not in hour order the watermark jumps ahead, weeks close early and later events are dropped, so streaming totals came out 70 to 90 percent below batch. Fixed for the sample data (the generator now writes oldest hour first). Not fixed for S3 ingests. Addressed in the Kafka milestone.
 - **Spark + Hadoop + AWS SDK version mismatches:** resolved for S3 and Postgres (see Section 4 and the Dockerfile) and covered by `make smoke`. Re-run it whenever a version changes. Kafka will add another pinned jar.
 - **Bot leakage (confirmed, affects indicator 3):** the `[bot]` suffix rule misses automation accounts. On 2023-11-01 the accounts giving the most "first responses" were `k8s-ci-robot` (30 items, median 8 s), `elasticsearchmachine` (25, 24 s), `metasmoke` (25, 20 s), `pirate-bot`, `codecov-commenter`, `liferay-continuous-integration` (median 6 s), `moosebuild`. This makes median response times for kubernetes, rust, elasticsearch and others meaningless until a reviewed bot list exists (`src/common/bots.txt`, plus name heuristics). Indicators 1 and 2 are affected less but are inflated by the same accounts.
 - **Laptop resources:** Docker images and caches are large (the Spark image alone pulls ~1 GB of jars and packages). A full disk crashed Docker Desktop once during setup. Keep free space above ~20 GB and plan worker counts and data sizes around available RAM. Don't promise capacity we can't show.

@@ -1,0 +1,46 @@
+# Central configuration. Every tunable value lives here.
+# Precedence: environment variable (see ENV_OVERRIDES in src/common/settings.py) > this file.
+# ${section.key} is replaced by the value found at that path, after environment overrides are applied.
+# Another file can be used by setting GHH_CONFIG=/path/to/file.yaml.
+
+aws:
+  region: us-east-1
+
+s3:
+  bucket: bigdata-gh-health-c54ygc
+  raw_prefix: raw/
+  commits_prefix: commits/
+  checkpoint_prefix: checkpoints/
+  cohort_key: sample/repos.csv
+  raw_uri: s3a://${s3.bucket}/${s3.raw_prefix}
+  cohort_uri: s3a://${s3.bucket}/${s3.cohort_key}
+
+postgres:
+  host: localhost
+  port: 5432
+  db: ghhealth
+  user: ghhealth
+  password: ghhealth
+
+spark:
+  master_url: local[*]
+
+ingest:
+  source_url: https://data.gharchive.org
+  workers: 4
+  retries: 4
+  connect_timeout_seconds: 10
+  read_timeout_seconds: 60
+
+metrics:
+  # a repo-week with fewer qualifying actions than this is labeled low volume
+  low_volume_min_actions: 10
+
+streaming:
+  # provisional until the feasibility study sets them
+  lateness: 1 hour
+  response_horizon_days: 30
+  max_files_per_trigger: 1
+  trigger_seconds: 5
+  shuffle_partitions: 8
+  checkpoint_uri: s3a://${s3.bucket}/${s3.checkpoint_prefix}streaming/

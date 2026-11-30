@@ -35,8 +35,6 @@ from src.ingest.gharchive import (
 )
 
 CHUNK = 1024 * 1024
-RETRIES = 4
-DEFAULT_COHORT_KEY = "sample/repos.csv"
 
 # Per-process state, set once by _init_worker.
 _cohort: set[int] = set()
@@ -44,6 +42,7 @@ _s3 = None
 _http = None
 _bucket = ""
 _prefix = ""
+_settings = None
 
 
 def load_cohort(s3, bucket: str, key: str) -> set[int]:
@@ -54,10 +53,10 @@ def load_cohort(s3, bucket: str, key: str) -> set[int]:
     return ids
 
 
-def _init_worker(cohort: set[int], bucket: str, prefix: str) -> None:
-    global _cohort, _s3, _http, _bucket, _prefix
-    _cohort, _bucket, _prefix = cohort, bucket, prefix
-    _s3 = boto3.client("s3", region_name=load_settings().aws_region)
+def _init_worker(cohort: set[int], settings) -> None:
+    global _cohort, _s3, _http, _bucket, _prefix, _settings
+    _cohort, _bucket, _prefix, _settings = cohort, settings.s3_bucket, settings.s3_raw_prefix, settings
+    _s3 = boto3.client("s3", region_name=settings.aws_region)
     _http = requests.Session()
 
 
@@ -74,9 +73,9 @@ def _exists(key: str) -> bool:
 def _get(url: str) -> requests.Response:
     """GET with retries on connection errors and 5xx. Returns the response (possibly 404) with stream=True."""
     last: Exception | None = None
-    for attempt in range(RETRIES):
+    for attempt in range(_settings.ingest_retries):
         try:
-            resp = _http.get(url, stream=True, timeout=(10, 60))
+            resp = _http.get(url, stream=True, timeout=(_settings.ingest_connect_timeout, _settings.ingest_read_timeout))
             if resp.status_code < 500:
                 return resp
             last = RuntimeError(f"HTTP {resp.status_code}")
@@ -94,7 +93,7 @@ def process_hour(hour: datetime) -> dict:
         return {"hour_utc": hour.isoformat(), "skipped": True}
 
     started = time.time()
-    url = hour_url(hour)
+    url = hour_url(hour, _settings.gharchive_url)
     resp = _get(url)
     record = {
         "hour_utc": hour.isoformat(),
@@ -147,15 +146,15 @@ def _parse_date(value: str) -> date:
 
 
 def main(argv: list[str] | None = None) -> int:
+    s = load_settings()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--start", type=_parse_date, required=True, help="first UTC day, YYYY-MM-DD")
     ap.add_argument("--end", type=_parse_date, required=True, help="last UTC day (inclusive), YYYY-MM-DD")
-    ap.add_argument("--workers", type=int, default=4, help="parallel hours (default 4)")
-    ap.add_argument("--cohort-key", default=DEFAULT_COHORT_KEY, help=f"S3 key of the cohort CSV (default {DEFAULT_COHORT_KEY})")
+    ap.add_argument("--workers", type=int, default=s.ingest_workers, help=f"parallel hours (default {s.ingest_workers})")
+    ap.add_argument("--cohort-key", default=s.s3_cohort_key, help=f"S3 key of the cohort CSV (default {s.s3_cohort_key})")
     ap.add_argument("--max-hours", type=int, default=0, help="stop after this many hours (testing)")
     args = ap.parse_args(argv)
 
-    s = load_settings()
     s3 = boto3.client("s3", region_name=s.aws_region)
     cohort = load_cohort(s3, s.s3_bucket, args.cohort_key)
     hours = hours_between(args.start, args.end)
@@ -169,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
     failures: list[tuple[str, str]] = []
     began = time.time()
     with ProcessPoolExecutor(max_workers=args.workers, initializer=_init_worker,
-                             initargs=(cohort, s.s3_bucket, s.s3_raw_prefix)) as pool:
+                             initargs=(cohort, s)) as pool:
         futures = {pool.submit(process_hour, h): h for h in hours}
         for n, fut in enumerate(as_completed(futures), 1):
             hour = futures[fut]

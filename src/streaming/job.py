@@ -97,15 +97,15 @@ def write_events(batch: DataFrame, batch_id: int) -> None:
 def main(argv: list[str] | None = None) -> int:
     s = load_settings()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--input-base", default=s.s3a_uri(s.s3_raw_prefix), help="where the raw hourly files live")
-    ap.add_argument("--cohort", default=s.s3a_uri("sample/repos.csv"), help="cohort CSV with repo_id, repo_name")
+    ap.add_argument("--input-base", default=s.raw_uri, help="where the raw hourly files live")
+    ap.add_argument("--cohort", default=s.cohort_uri, help="cohort CSV with repo_id, repo_name")
     ap.add_argument(
         "--checkpoint-base",
-        default=s.s3a_uri(f"{s.s3_checkpoint_prefix}streaming/"),
+        default=s.stream_checkpoint_uri,
         help="where query state is saved (S3 by default; use file:///checkpoints/... with local[*])",
     )
-    ap.add_argument("--max-files-per-trigger", type=int, default=1, help="hourly files per micro-batch")
-    ap.add_argument("--trigger-seconds", type=int, default=5, help="seconds between micro-batches when running live")
+    ap.add_argument("--max-files-per-trigger", type=int, default=s.stream_max_files_per_trigger, help="hourly files per micro-batch")
+    ap.add_argument("--trigger-seconds", type=int, default=s.stream_trigger_seconds, help="seconds between micro-batches when running live")
     ap.add_argument("--once", action="store_true", help="process every available file, then stop")
     ap.add_argument("--no-events", action="store_true", help="skip the supporting events table")
     args = ap.parse_args(argv)
@@ -114,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
 
     spark = build_spark("streaming-metrics")
     spark.conf.set("spark.sql.streaming.stateStore.providerClass", ROCKSDB)
-    spark.conf.set("spark.sql.shuffle.partitions", "8")  # fixed for the life of a checkpoint
+    spark.conf.set("spark.sql.shuffle.partitions", str(s.stream_shuffle_partitions))  # fixed for the life of a checkpoint
 
     cohort = (
         spark.read.option("header", True).csv(args.cohort)

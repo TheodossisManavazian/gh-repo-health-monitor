@@ -33,8 +33,8 @@ def test_hours_between_counts_and_bounds():
 
 
 def test_url_does_not_zero_pad_the_hour():
-    assert hour_url(datetime(2023, 11, 1, 0, tzinfo=UTC)).endswith("/2023-11-01-0.json.gz")
-    assert hour_url(datetime(2023, 11, 1, 15, tzinfo=UTC)).endswith("/2023-11-01-15.json.gz")
+    assert hour_url(datetime(2023, 11, 1, 0, tzinfo=UTC), "https://x.test/").endswith("x.test/2023-11-01-0.json.gz")
+    assert hour_url(datetime(2023, 11, 1, 15, tzinfo=UTC), "https://x.test").endswith("x.test/2023-11-01-15.json.gz")
 
 
 def test_keys_are_partitioned_and_sortable():
