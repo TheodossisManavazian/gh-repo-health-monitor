@@ -11,12 +11,12 @@ from src.dashboard.format import fmt_pct, week_label
 # categorical slots 1 and 2 (validated adjacent pair, both modes), neutral gray for "not yet eligible"
 PALETTE = {
     "light": {
-        "blue": "#2a78d6", "orange": "#eb6834", "gray": "#b3b2aa",
-        "surface": "#fcfcfb", "ink": "#0b0b0b", "ink2": "#52514e", "muted": "#898781",
-        "grid": "#e1e0d9", "axis": "#c3c2b7",
+        "blue": "#1f6b4e", "orange": "#e0661a", "gray": "#b4b9a8",
+        "surface": "#f8f9f3", "ink": "#14231b", "ink2": "#3f4d45", "muted": "#5c685f",
+        "grid": "#dadfd0", "axis": "#b3baa6",
     },
     "dark": {
-        "blue": "#3987e5", "orange": "#d95926", "gray": "#5d5c57",
+        "blue": "#4fae86", "orange": "#e0773a", "gray": "#5d5c57",
         "surface": "#1a1a19", "ink": "#f0efec", "ink2": "#c3c2b7", "muted": "#898781",
         "grid": "#2c2c2a", "axis": "#383835",
     },
@@ -40,7 +40,7 @@ def _style(
         margin=dict(l=8, r=8, t=8, b=8),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="system-ui, -apple-system, 'Segoe UI', sans-serif", size=12, color=c["ink2"]),
+        font=dict(family="Barlow, system-ui, -apple-system, 'Segoe UI', sans-serif", size=12, color=c["ink2"]),
         hoverlabel=dict(bgcolor=c["surface"], font=dict(color=c["ink"]), bordercolor=c["axis"]),
         showlegend=False,
         bargap=0,
@@ -63,7 +63,7 @@ def _bars(x, y, color, hover, c, name="", pattern=None, offset=None, **kw) -> go
     pattern = pattern or [""] * len(x)
     return go.Bar(
         x=x, y=y, name=name, width=BAR_DAYS * 86400000, marker=dict(
-            color=color, cornerradius=4,
+            color=color, cornerradius=2,
             # hatch lines in the surface color over a solid series-colored background (provisional weeks)
             pattern=dict(shape=pattern, size=6, solidity=0.35, fgcolor=c["surface"], bgcolor=color),
         ),
@@ -91,7 +91,7 @@ def _plain_layout(fig: go.Figure, c: dict, height: int, xtitle: str | None, ytit
     axis_title = lambda t: dict(text=t, font=dict(size=11, color=c["muted"]), standoff=6) if t else None
     fig.update_layout(
         height=height, margin=dict(l=8, r=8, t=8, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="system-ui, -apple-system, 'Segoe UI', sans-serif", size=12, color=c["ink2"]),
+        font=dict(family="Barlow, system-ui, -apple-system, 'Segoe UI', sans-serif", size=12, color=c["ink2"]),
         hoverlabel=dict(bgcolor=c["surface"], font=dict(color=c["ink"]), bordercolor=c["axis"]),
         showlegend=False,
         xaxis=dict(gridcolor=c["grid"], zeroline=False, linecolor=c["axis"], tickfont=dict(color=c["muted"]),
@@ -158,7 +158,7 @@ def response_status_chart(df: pd.DataFrame, mode: str) -> go.Figure:
         fig.add_trace(
             go.Bar(
                 x=centers, y=df[col], name=label, width=BAR_DAYS * 86400000,
-                marker=dict(color=color, cornerradius=4, line=dict(color=c["surface"], width=2)),
+                marker=dict(color=color, cornerradius=2, line=dict(color=c["surface"], width=2)),
                 hovertemplate=f"Week of %{{customdata}}<br><b>%{{y}}</b> {label}<extra></extra>",
                 customdata=[week_label(w) for w in df["week_start"]],
             )
@@ -264,12 +264,12 @@ def top_repos_chart(ov: pd.DataFrame, mode: str, n: int = 8) -> go.Figure:
         go.Bar(
             x=top["total_actions"], y=names, orientation="h", customdata=hover,
             hovertemplate="%{customdata}<extra></extra>",
-            marker=dict(color=c["blue"], cornerradius=4), width=0.55,
+            marker=dict(color=c["blue"], cornerradius=2), width=0.55,
         )
     )
     fig.update_layout(
         height=300, margin=dict(l=8, r=8, t=8, b=34), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="system-ui, -apple-system, 'Segoe UI', sans-serif", size=12, color=c["ink2"]),
+        font=dict(family="Barlow, system-ui, -apple-system, 'Segoe UI', sans-serif", size=12, color=c["ink2"]),
         hoverlabel=dict(bgcolor=c["surface"], font=dict(color=c["ink"]), bordercolor=c["axis"]),
         xaxis=dict(gridcolor=c["grid"], zeroline=False, automargin=True, tickfont=dict(color=c["muted"]),
                    title=dict(text="Actions", font=dict(size=11, color=c["muted"]), standoff=6)),

@@ -5,7 +5,7 @@ import streamlit as st
 
 from src.dashboard import charts, data
 from src.dashboard.format import flags, fmt_duration, fmt_pct, github_url
-from src.dashboard.ui import card, section, theme_mode
+from src.dashboard.ui import card, ruler, section, theme_mode
 
 mode = theme_mode()
 week = st.session_state["week"]
@@ -36,6 +36,8 @@ if row["top3_share"] == row["top3_share"] and int(row["active_contributors"]) <=
     labels.append("3 or Fewer Contributors")
 if labels:
     st.markdown(" ".join(f":orange-badge[{label}]" for label in labels))
+
+st.markdown(ruler(row["top3_share"], row["active_contributors"]), unsafe_allow_html=True)
 
 pr = resp[(resp["week_start"].dt.date == week) & (resp["item_type"] == "pr")]
 issue = resp[(resp["week_start"].dt.date == week) & (resp["item_type"] == "issue")]
