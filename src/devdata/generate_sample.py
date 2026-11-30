@@ -14,7 +14,7 @@ import json
 import random
 import zlib
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 # name, items opened per day, contributor pool, top-heavy (0..1), median first-response hours, unanswered prob
@@ -46,8 +46,8 @@ def _user(login: str) -> dict:
 class Builder:
     def __init__(self, seed: int, start: date, end: date):
         self.rng = random.Random(seed)
-        self.start = datetime(start.year, start.month, start.day, tzinfo=timezone.utc)
-        self.end = datetime(end.year, end.month, end.day, tzinfo=timezone.utc) + timedelta(days=1)
+        self.start = datetime(start.year, start.month, start.day, tzinfo=UTC)
+        self.end = datetime(end.year, end.month, end.day, tzinfo=UTC) + timedelta(days=1)
         self.events: list[dict] = []
         self.next_id = 30_000_000_000
 
@@ -173,7 +173,7 @@ def main() -> None:
         by_hour[f"year={t:%Y}/month={t:%m}/day={t:%d}/hour={t:%H}.json.gz"].append(e)
 
     raw = args.out / "raw"
-    for rel, events in by_hour.items():
+    for rel, events in sorted(by_hour.items()):  # oldest hour first, so file times follow event time (streaming replays by file time)
         path = raw / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(path, "wt") as f:

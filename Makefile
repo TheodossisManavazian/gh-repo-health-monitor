@@ -9,7 +9,7 @@ RUN := $(COMPOSE) run --rm spark-app
 SUBMIT := /opt/spark/bin/spark-submit
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs ps psql reset-db ingest batch smoke smoke-db smoke-pg smoke-s3 batch-local sample-data test lint demo-fast demo-live
+.PHONY: help up down logs ps psql reset-db ingest batch smoke smoke-db smoke-pg smoke-s3 batch-local stream stream-local sample-data test lint demo-fast demo-live
 
 help: ## Show this list
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -38,6 +38,12 @@ ingest: ## Download GH Archive hours, keep cohort repos, upload to S3 raw/. Usag
 
 batch: ## Run the Spark batch job over raw/ and write Postgres. Usage: make batch ARGS="--start 2023-11-01 --end 2023-11-01" (add --dry-run to skip writing)
 	$(AWS_ENV) && $(RUN) $(SUBMIT) src/batch/job.py $(ARGS)
+
+stream: ## Spark streaming app over S3 raw/, checkpoints on S3. Usage: make stream ARGS="--once" (omit --once to keep running)
+	$(AWS_ENV) && $(RUN) $(SUBMIT) src/streaming/job.py $(ARGS)
+
+stream-local: ## Streaming app over data/sample, local mode, checkpoints in the `checkpoints` volume. Usage: make stream-local ARGS="--once"
+	$(COMPOSE) run --rm -e SPARK_MASTER_URL='local[*]' spark-app $(SUBMIT) src/streaming/job.py --input-base file:///data/sample/raw/ --cohort file:///data/sample/repos.csv --checkpoint-base file:///checkpoints/streaming/ $(ARGS)
 
 sample-data: ## Generate fake GH Archive data under data/sample (no AWS needed)
 	python3 -m src.devdata.generate_sample

@@ -83,6 +83,7 @@ services:
     volumes:
       - ./src:/app/src
       - ./data:/data:ro
+      - checkpoints:/checkpoints  # local streaming checkpoints (stream-local runs in local mode)
 
   dashboard:
     build:
@@ -101,3 +102,4 @@ services:
 
 volumes:
   pgdata:
+  checkpoints:

@@ -24,6 +24,10 @@ class Settings:
     spark_master_url: str
     # A repo-week with fewer qualifying actions than this is labeled low volume on the dashboard.
     low_volume_min_actions: int = 10
+    # Streaming: events older than (newest event time - lateness) are dropped, and an open issue / PR is tracked for
+    # a first response for this many days after its week ends. Provisional values until the feasibility study.
+    stream_lateness: str = "1 hour"
+    response_horizon_days: int = 30
 
     def s3a_uri(self, prefix: str = "") -> str:
         """s3a:// address Spark uses to reach the bucket."""
@@ -62,4 +66,6 @@ def load_settings() -> Settings:
         pg_password=_env("POSTGRES_PASSWORD", "ghhealth"),
         spark_master_url=_env("SPARK_MASTER_URL", "local[*]"),
         low_volume_min_actions=int(_env("LOW_VOLUME_MIN_ACTIONS", "10")),
+        stream_lateness=_env("STREAM_LATENESS", "1 hour"),
+        response_horizon_days=int(_env("RESPONSE_HORIZON_DAYS", "30")),
     )

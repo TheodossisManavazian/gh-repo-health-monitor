@@ -70,8 +70,9 @@ def is_bot(login):
     return F.coalesce(F.lower(login).endswith("[bot]"), F.lit(False))
 
 
-def parse_events(raw: DataFrame) -> DataFrame:
-    """Raw events (read with EVENT_SCHEMA) -> deduplicated qualifying events with the flat data-model columns.
+def flatten_events(raw: DataFrame) -> DataFrame:
+    """Raw events (read with EVENT_SCHEMA) -> qualifying events with the flat data-model columns. Works on batch and
+    streaming DataFrames. Does NOT deduplicate: `parse_events` does that for batch, the streaming app does it per key.
 
     Qualifying = opened PRs, opened issues, and created comments / reviews / inline review comments.
     Times use the payload timestamps (the action's own time), not the event's top-level created_at.
@@ -121,4 +122,9 @@ def parse_events(raw: DataFrame) -> DataFrame:
         _ts(F.col("created_at")).alias("event_created_at"),
         F.input_file_name().alias("source_file"),
     )
-    return flat.filter(F.col("action_at").isNotNull()).dropDuplicates(["event_id"])
+    return flat.filter(F.col("action_at").isNotNull())
+
+
+def parse_events(raw: DataFrame) -> DataFrame:
+    """Batch entry point: `flatten_events` plus a global dedupe on the GH Archive event id."""
+    return flatten_events(raw).dropDuplicates(["event_id"])

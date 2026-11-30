@@ -4,6 +4,11 @@
 psycopg[binary]==3.3.9
 pandas==2.3.3
 pyarrow==26.0.1
+# transformWithStateInPandas talks to its Python worker over gRPC/protobuf (pyspark's "connect" extra deps)
+grpcio==1.85.4
+grpcio-status==1.85.4
+googleapis-common-protos==1.76.0
+protobuf==7.36.2
 pyyaml==6.0.3
 # ingest (src/ingest)
 boto3==1.44.3
