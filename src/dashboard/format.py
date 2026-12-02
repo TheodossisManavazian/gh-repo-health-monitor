@@ -47,11 +47,11 @@ def flags(status: str, low_volume: bool, total_actions: int | None = None) -> li
     """Data-quality labels shown next to a repo-week."""
     out = []
     if total_actions is not None and int(total_actions) == 0:
-        out.append("no activity")
+        out.append("No Activity")
     elif low_volume:
-        out.append("low volume")
+        out.append("Low Volume")
     if status == "provisional":
-        out.append("provisional")
+        out.append("Provisional")
     return out
 
 

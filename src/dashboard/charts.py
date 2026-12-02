@@ -6,7 +6,7 @@ against their own surface). One axis per chart, thin marks, hairline grid, legen
 import pandas as pd
 import plotly.graph_objects as go
 
-from src.dashboard.format import fmt_duration, fmt_pct, week_label
+from src.dashboard.format import fmt_pct, week_label
 
 # categorical slots 1 and 2 (validated adjacent pair, both modes), neutral gray for "not yet eligible"
 PALETTE = {
@@ -32,7 +32,9 @@ def _x_range(weeks: pd.Series) -> list[pd.Timestamp]:
     return [lo, hi]
 
 
-def _style(fig: go.Figure, c: dict, weeks: pd.Series, height: int = 260, yfmt: str | None = None) -> go.Figure:
+def _style(
+    fig: go.Figure, c: dict, weeks: pd.Series, height: int = 260, yfmt: str | None = None, ytitle: str | None = None
+) -> go.Figure:
     fig.update_layout(
         height=height,
         margin=dict(l=8, r=8, t=8, b=8),
@@ -51,6 +53,7 @@ def _style(fig: go.Figure, c: dict, weeks: pd.Series, height: int = 260, yfmt: s
         yaxis=dict(
             gridcolor=c["grid"], gridwidth=1, zeroline=False, showline=False, tickfont=dict(color=c["muted"]),
             tickformat=yfmt, rangemode="tozero", automargin=True,
+            title=dict(text=ytitle, font=dict(size=11, color=c["muted"]), standoff=6) if ytitle else None,
         ),
     )
     return fig
@@ -68,19 +71,52 @@ def _bars(x, y, color, hover, c, name="", pattern=None, offset=None, **kw) -> go
     )
 
 
+def _rgba(hex_color: str, alpha: float) -> str:
+    h = hex_color.lstrip("#")
+    return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})"
+
+
+def _area(centers, y, hover, status_final, c) -> go.Scatter:
+    """Line with a soft fill. A hollow marker means a provisional week (not fully covered by the data yet)."""
+    return go.Scatter(
+        x=centers, y=y, mode="lines+markers", customdata=hover, hovertemplate="%{customdata}<extra></extra>",
+        fill="tozeroy", fillcolor=_rgba(c["blue"], 0.14), line=dict(color=c["blue"], width=2),
+        marker=dict(size=9, color=[c["blue"] if f else c["surface"] for f in status_final],
+                    line=dict(color=c["blue"], width=2)),
+    )
+
+
+def _plain_layout(fig: go.Figure, c: dict, height: int, xtitle: str | None, ytitle: str | None) -> go.Figure:
+    """Layout for charts whose x axis is not a date axis (scatter, heatmap, curve)."""
+    axis_title = lambda t: dict(text=t, font=dict(size=11, color=c["muted"]), standoff=6) if t else None
+    fig.update_layout(
+        height=height, margin=dict(l=8, r=8, t=8, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family="system-ui, -apple-system, 'Segoe UI', sans-serif", size=12, color=c["ink2"]),
+        hoverlabel=dict(bgcolor=c["surface"], font=dict(color=c["ink"]), bordercolor=c["axis"]),
+        showlegend=False,
+        xaxis=dict(gridcolor=c["grid"], zeroline=False, linecolor=c["axis"], tickfont=dict(color=c["muted"]),
+                   title=axis_title(xtitle), automargin=True),
+        yaxis=dict(gridcolor=c["grid"], zeroline=False, tickfont=dict(color=c["muted"]),
+                   title=axis_title(ytitle), automargin=True),
+    )
+    return fig
+
+
+def _seq_scale(c: dict) -> list:
+    """One-hue sequential scale: the grid color (nothing) up to the series blue (most)."""
+    return [[0, c["grid"]], [1, c["blue"]]]
+
+
 def contributors_chart(df: pd.DataFrame, mode: str) -> go.Figure:
     c = PALETTE[mode]
     centers = df["week_start"] + pd.Timedelta(days=3.5)
     status = df["status"].tolist()
     hover = [
-        f"Week of {week_label(w)}<br><b>{n}</b> active contributors<br>{t} actions · {s}"
+        f"Week of {week_label(w)}<br><b>{n}</b> Active Contributors<br>{t} Actions · {s.title()}"
         for w, n, t, s in zip(df["week_start"], df["active_contributors"], df["total_actions"], status, strict=True)
     ]
-    fig = go.Figure(
-        _bars(centers, df["active_contributors"], c["blue"], "%{customdata}", c,
-              pattern=["/" if s == "provisional" else "" for s in status], customdata=hover)
-    )
-    return _style(fig, c, df["week_start"])
+    fig = go.Figure(_area(centers, df["active_contributors"], hover, [s != "provisional" for s in status], c))
+    return _style(fig, c, df["week_start"], ytitle="Contributors")
 
 
 def share_chart(df: pd.DataFrame, mode: str) -> go.Figure:
@@ -91,10 +127,10 @@ def share_chart(df: pd.DataFrame, mode: str) -> go.Figure:
     hover = []
     for w, sh, n, t in zip(df["week_start"], df["top3_share"], df["active_contributors"], df["total_actions"], strict=True):
         if pd.isna(sh):
-            hover.append(f"Week of {week_label(w)}<br>top-3 share unavailable (no activity)")
+            hover.append(f"Week of {week_label(w)}<br>Top-3 Share Unavailable (No Activity)")
         else:
-            note = "<br>3 or fewer contributors: 100% by construction" if n <= 3 else ""
-            hover.append(f"Week of {week_label(w)}<br><b>{fmt_pct(sh)}</b> from the top 3<br>{t} actions · {n} contributors{note}")
+            note = "<br>3 or Fewer Contributors: 100% by Construction" if n <= 3 else ""
+            hover.append(f"Week of {week_label(w)}<br><b>{fmt_pct(sh)}</b> From the Top 3<br>{t} Actions · {n} Contributors{note}")
     fig = go.Figure(
         go.Scatter(
             x=centers, y=df["top3_share"], mode="lines+markers", connectgaps=False,
@@ -106,7 +142,7 @@ def share_chart(df: pd.DataFrame, mode: str) -> go.Figure:
             customdata=hover, hovertemplate="%{customdata}<extra></extra>",
         )
     )
-    _style(fig, c, df["week_start"], yfmt=".0%")
+    _style(fig, c, df["week_start"], yfmt=".0%", ytitle="Share of Actions")
     fig.update_yaxes(range=[0, 1.05], rangemode="normal")
     return fig
 
@@ -115,35 +151,229 @@ def response_status_chart(df: pd.DataFrame, mode: str) -> go.Figure:
     """Items opened per week, split into answered / unanswered (7+ days) / not yet eligible. Stacked, 2px gaps."""
     c = PALETTE[mode]
     centers = df["week_start"] + pd.Timedelta(days=3.5)
-    parts = [("answered", "Answered", c["blue"]), ("unanswered", "Unanswered (7+ days)", c["orange"]),
-             ("not_yet_eligible", "Not yet 7 days old", c["gray"])]
+    parts = [("answered", "Answered", c["blue"]), ("unanswered", "Unanswered (7+ Days)", c["orange"]),
+             ("not_yet_eligible", "Not Yet 7 Days Old", c["gray"])]
     fig = go.Figure()
     for col, label, color in parts:
         fig.add_trace(
             go.Bar(
                 x=centers, y=df[col], name=label, width=BAR_DAYS * 86400000,
                 marker=dict(color=color, cornerradius=4, line=dict(color=c["surface"], width=2)),
-                hovertemplate=f"Week of %{{customdata}}<br><b>%{{y}}</b> {label.lower()}<extra></extra>",
+                hovertemplate=f"Week of %{{customdata}}<br><b>%{{y}}</b> {label}<extra></extra>",
                 customdata=[week_label(w) for w in df["week_start"]],
             )
         )
-    _style(fig, c, df["week_start"])
+    _style(fig, c, df["week_start"], ytitle="Items")
     fig.update_layout(barmode="stack", showlegend=True,
-                      legend=dict(orientation="h", y=1.14, x=0, font=dict(color=c["ink2"]), bgcolor="rgba(0,0,0,0)"),
-                      margin=dict(l=8, r=8, t=34, b=8))
+                      legend=dict(orientation="h", x=0, y=1.02, yanchor="bottom", font=dict(color=c["ink2"]), bgcolor="rgba(0,0,0,0)"),
+                      margin=dict(l=8, r=8, t=58, b=8))
     return fig
 
 
-def median_response_chart(df: pd.DataFrame, mode: str) -> go.Figure:
-    """Median time to first human response, in hours (one axis, one series). Weeks with no answers are left empty."""
+def response_box_chart(times: pd.DataFrame, mode: str) -> go.Figure:
+    """Time to first human response per week as a box plot: box = middle half of items, line = median.
+
+    Whiskers stop at the furthest item within 1.5 x the box height. Items beyond that are drawn as dots when they
+    fit the axis, which is scaled to the whiskers (not to the slowest item). Linear scale, from zero.
+    """
     c = PALETTE[mode]
+    hours = times.assign(h=times["seconds"] / 3600)
+    boxes, outliers = [], []
+    for week, g in hours.groupby("week_start"):
+        q1, med, q3 = g["h"].quantile([0.25, 0.5, 0.75])
+        reach = 1.5 * (q3 - q1)
+        inside = g[(g["h"] >= q1 - reach) & (g["h"] <= q3 + reach)]["h"]
+        out = g[(g["h"] < q1 - reach) | (g["h"] > q3 + reach)]["h"]
+        boxes.append(dict(week=week + pd.Timedelta(days=3.5), n=len(g), q1=q1, med=med, q3=q3,
+                          lo=inside.min(), hi=inside.max(), out=out.tolist()))
+        outliers += [(week + pd.Timedelta(days=3.5), v) for v in out]
+    b = pd.DataFrame(boxes)
+    fig = go.Figure()
+    if len(b):
+        top = float(b["hi"].max()) * 1.15 or 1.0
+        hover = [
+            f"Week of {week_label((w - pd.Timedelta(days=3.5)).date())}<br>{n} Items Answered<br>Median <b>{m:.1f} h</b>"
+            f"<br>Middle Half {a:.1f} to {z:.1f} h<br>Fastest {lo:.1f} h · Slowest in Range {hi:.1f} h"
+            + (f"<br>{sum(1 for v in o if v > top)} Slower Outlier{'s' if sum(1 for v in o if v > top) > 1 else ''} off the Chart"
+               if any(v > top for v in o) else "")
+            for w, n, m, a, z, lo, hi, o in zip(b["week"], b["n"], b["med"], b["q1"], b["q3"], b["lo"], b["hi"], b["out"], strict=True)
+        ]
+        fig.add_trace(
+            go.Box(
+                x=b["week"], q1=b["q1"], median=b["med"], q3=b["q3"], lowerfence=b["lo"], upperfence=b["hi"],
+                width=BAR_DAYS * 86400000 * 0.8, fillcolor=_rgba(c["blue"], 0.18), line=dict(color=c["blue"], width=2),
+                hoverinfo="skip",
+            )
+        )
+        # Plotly lists every box statistic separately (lowercase). One tooltip per week from invisible hover points.
+        spots = [
+            (w, y, h)
+            for w, a, z, lo, hi, h in zip(b["week"], b["q1"], b["q3"], b["lo"], b["hi"], hover, strict=True)
+            for y in (lo, a, (a + z) / 2, z, hi)
+        ]
+        fig.add_trace(
+            go.Scatter(
+                x=[w for w, _, _ in spots], y=[y for _, y, _ in spots], mode="markers", customdata=[h for _, _, h in spots],
+                hovertemplate="%{customdata}<extra></extra>", marker=dict(size=28, color="rgba(0,0,0,0)"),
+            )
+        )
+        shown = [(w, v) for w, v in outliers if v <= top]
+        if shown:
+            fig.add_trace(
+                go.Scatter(
+                    x=[w for w, _ in shown], y=[v for _, v in shown], mode="markers", hovertemplate="%{y:.1f} h<extra></extra>",
+                    marker=dict(size=6, color=_rgba(c["blue"], 0.6)),
+                )
+            )
+    weeks = b["week"] - pd.Timedelta(days=3.5) if len(b) else pd.Series([pd.Timestamp.today().normalize()])
+    _style(fig, c, weeks, ytitle="Hours")
+    fig.update_xaxes(range=[(weeks.min() - pd.Timedelta(days=4)).isoformat(), (weeks.max() + pd.Timedelta(days=11)).isoformat()])
+    fig.update_yaxes(ticksuffix=" h", rangemode="tozero")
+    if len(b):
+        fig.update_yaxes(range=[0, top])
+    return fig
+
+
+def cohort_trend_chart(weeks_df: pd.DataFrame, mode: str) -> go.Figure:
+    """Human actions per week across the whole cohort. Hollow markers are provisional weeks."""
+    c = PALETTE[mode]
+    df = weeks_df.sort_values("week_start").copy()
+    df["week_start"] = pd.to_datetime(df["week_start"])
     centers = df["week_start"] + pd.Timedelta(days=3.5)
-    hours = df["median_response_seconds"] / 3600
     hover = [
-        f"Week of {week_label(w)}<br>median <b>{fmt_duration(s)}</b> to first response<br>{a} of {n} items answered"
-        for w, s, a, n in zip(df["week_start"], df["median_response_seconds"], df["answered"], df["items_opened"], strict=True)
+        f"Week of {week_label(w)}<br><b>{int(t):,}</b> Actions<br>{int(a)} Active Repos" + ("" if f else " · Provisional")
+        for w, t, a, f in zip(df["week_start"], df["total_actions"], df["active_repos"], df["all_final"], strict=True)
     ]
-    fig = go.Figure(_bars(centers, hours, c["blue"], "%{customdata}", c, customdata=hover))
-    _style(fig, c, df["week_start"])
-    fig.update_yaxes(ticksuffix=" h")
+    fig = go.Figure(_area(centers, df["total_actions"], hover, df["all_final"].tolist(), c))
+    _style(fig, c, df["week_start"], height=300, ytitle="Actions")
+    fig.update_xaxes(range=[(df["week_start"].min() - pd.Timedelta(days=4)).isoformat(),
+                            (df["week_start"].max() + pd.Timedelta(days=11)).isoformat()])
+    return fig
+
+
+def top_repos_chart(ov: pd.DataFrame, mode: str, n: int = 8) -> go.Figure:
+    """Horizontal bars: the busiest repositories this week."""
+    c = PALETTE[mode]
+    top = ov[ov["total_actions"] > 0].nlargest(n, "total_actions").iloc[::-1]
+    names = [r.split("/", 1)[-1] for r in top["repo_name"]]
+    hover = [
+        f"<b>{r}</b><br>{int(t)} Actions · {int(a)} Contributors"
+        for r, t, a in zip(top["repo_name"], top["total_actions"], top["active_contributors"], strict=True)
+    ]
+    fig = go.Figure(
+        go.Bar(
+            x=top["total_actions"], y=names, orientation="h", customdata=hover,
+            hovertemplate="%{customdata}<extra></extra>",
+            marker=dict(color=c["blue"], cornerradius=4), width=0.55,
+        )
+    )
+    fig.update_layout(
+        height=300, margin=dict(l=8, r=8, t=8, b=34), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family="system-ui, -apple-system, 'Segoe UI', sans-serif", size=12, color=c["ink2"]),
+        hoverlabel=dict(bgcolor=c["surface"], font=dict(color=c["ink"]), bordercolor=c["axis"]),
+        xaxis=dict(gridcolor=c["grid"], zeroline=False, automargin=True, tickfont=dict(color=c["muted"]),
+                   title=dict(text="Actions", font=dict(size=11, color=c["muted"]), standoff=6)),
+        yaxis=dict(showgrid=False, linecolor=c["axis"], tickfont=dict(color=c["ink2"]), automargin=True),
+    )
+    return fig
+
+
+def concentration_scatter(ov: pd.DataFrame, mode: str) -> go.Figure:
+    """Breadth against concentration per repo: contributors (x), top-3 share (y), bubble area = actions."""
+    c = PALETTE[mode]
+    d = ov[(ov["total_actions"] > 0) & ov["top3_share"].notna()]
+    hover = [
+        f"<b>{r}</b><br>{int(n)} Contributors · {fmt_pct(sh)} From the Top 3<br>{int(t)} Actions"
+        for r, n, sh, t in zip(d["repo_name"], d["active_contributors"], d["top3_share"], d["total_actions"], strict=True)
+    ]
+    biggest = max(float(d["total_actions"].max()), 1.0) if len(d) else 1.0
+    fig = go.Figure(
+        go.Scatter(
+            x=d["active_contributors"], y=d["top3_share"], mode="markers+text",
+            text=[r.split("/", 1)[-1] if t >= d["total_actions"].nlargest(5).min() else "" for r, t in zip(d["repo_name"], d["total_actions"], strict=True)],
+            textposition="top center",
+            textfont=dict(size=11, color=c["ink2"]), customdata=hover, hovertemplate="%{customdata}<extra></extra>",
+            marker=dict(
+                size=d["total_actions"], sizemode="area", sizeref=2 * biggest / (46**2), sizemin=8,
+                color=_rgba(c["blue"], 0.55), line=dict(color=c["blue"], width=1.5),
+            ),
+        )
+    )
+    _plain_layout(fig, c, 340, "Active Contributors", "Top-3 Share")
+    fig.update_yaxes(range=[0, 1.12], tickformat=".0%")
+    fig.update_xaxes(rangemode="tozero")
+    return fig
+
+
+def cohort_heatmap(matrix: pd.DataFrame, mode: str) -> go.Figure:
+    """Repositories by week, colored by human actions (one-hue sequential)."""
+    c = PALETTE[mode]
+    pivot = matrix.pivot_table(index="repo_name", columns="week_start", values="total_actions", aggfunc="sum").fillna(0)
+    pivot = pivot.loc[pivot.sum(axis=1).sort_values().index]  # busiest at the top
+    weeks = [week_label(w) for w in pivot.columns]
+    names = [r.split("/", 1)[-1] for r in pivot.index]
+    fig = go.Figure(
+        go.Heatmap(
+            z=pivot.to_numpy(), x=weeks, y=names, xgap=2, ygap=2, colorscale=_seq_scale(c), zmin=0,
+            colorbar=dict(thickness=8, len=0.9, outlinewidth=0, tickfont=dict(color=c["muted"])),
+            hovertemplate="%{y}<br>Week of %{x}<br><b>%{z}</b> Actions<extra></extra>",
+            **(dict(texttemplate="%{z}", textfont=dict(size=11)) if len(weeks) <= 8 else {}),
+        )
+    )
+    _plain_layout(fig, c, 340, None, None)
+    fig.update_xaxes(type="category", showgrid=False)
+    fig.update_yaxes(showgrid=False, tickfont=dict(color=c["ink2"]))
+    return fig
+
+
+def hour_heatmap(counts: pd.DataFrame, mode: str) -> go.Figure:
+    """When a repository is active: weekday by UTC hour, colored by human actions."""
+    c = PALETTE[mode]
+    z = [[0] * 24 for _ in range(7)]
+    for dow, hr, n in zip(counts["dow"], counts["hr"], counts["n"], strict=True):
+        z[int(dow) - 1][int(hr)] = int(n)
+    days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    fig = go.Figure(
+        go.Heatmap(
+            z=z, x=[f"{h:02d}" for h in range(24)], y=days, xgap=2, ygap=2, colorscale=_seq_scale(c), zmin=0,
+            colorbar=dict(thickness=8, len=0.9, outlinewidth=0, tickfont=dict(color=c["muted"])),
+            hovertemplate="%{y} %{x}:00 UTC<br><b>%{z}</b> Actions<extra></extra>",
+        )
+    )
+    _plain_layout(fig, c, 260, "Hour (UTC)", None)
+    fig.update_xaxes(type="category", showgrid=False, dtick=3)
+    fig.update_yaxes(showgrid=False, autorange="reversed", tickfont=dict(color=c["ink2"]))
+    return fig
+
+
+def contribution_curve(actors: pd.DataFrame, mode: str) -> go.Figure:
+    """Cumulative share of the week's actions as contributors are added, most active first. Marks the top 3."""
+    c = PALETTE[mode]
+    n = actors["n"].tolist()
+    total = sum(n) or 1
+    cum = [0.0]
+    for v in n:
+        cum.append(cum[-1] + v / total)
+    ranks = list(range(len(cum)))
+    hover = ["Start"] + [
+        f"Top {k} Contributor{'s' if k > 1 else ''}<br><b>{fmt_pct(cum[k])}</b> of Actions<br>Last Added: {a}"
+        for k, a in zip(ranks[1:], actors["actor_login"], strict=True)
+    ]
+    fig = go.Figure(
+        go.Scatter(
+            x=ranks, y=cum, mode="lines", line=dict(color=c["blue"], width=2, shape="hv"),
+            fill="tozeroy", fillcolor=_rgba(c["blue"], 0.12), customdata=hover, hovertemplate="%{customdata}<extra></extra>",
+        )
+    )
+    if len(cum) > 3:
+        fig.add_trace(
+            go.Scatter(
+                x=[3], y=[cum[3]], mode="markers+text", text=[f"Top 3: {fmt_pct(cum[3])}"], textposition="middle right",
+                textfont=dict(color=c["ink"], size=12), hoverinfo="skip",
+                marker=dict(size=11, color=c["blue"], line=dict(color=c["surface"], width=2)),
+            )
+        )
+    _plain_layout(fig, c, 260, "Contributors (Most Active First)", "Cumulative Share of Actions")
+    fig.update_yaxes(range=[0, 1.02], tickformat=".0%")
+    fig.update_xaxes(rangemode="tozero", dtick=max(1, len(n) // 8))
     return fig

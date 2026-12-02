@@ -3,6 +3,8 @@
 Shared plumbing: both the batch job and the streaming app start from `parse_events`. The metric math is NOT in here.
 """
 
+from datetime import date, timedelta
+
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.types import LongType, StringType, StructField, StructType
@@ -61,6 +63,12 @@ EVENT_SCHEMA = StructType(
 )
 
 
+def input_paths(base: str, start: date, end: date) -> list[str]:
+    """One glob per UTC day, matching what `make ingest` writes: raw/year=/month=/day=/hour=HH.json.gz"""
+    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    return [f"{base}year={d:%Y}/month={d:%m}/day={d:%d}/hour=*.json.gz" for d in days]
+
+
 def _ts(column):
     return F.try_to_timestamp(column)
 
@@ -70,8 +78,9 @@ def is_bot(login):
     return F.coalesce(F.lower(login).endswith("[bot]"), F.lit(False))
 
 
-def parse_events(raw: DataFrame) -> DataFrame:
-    """Raw events (read with EVENT_SCHEMA) -> deduplicated qualifying events with the flat data-model columns.
+def flatten_events(raw: DataFrame) -> DataFrame:
+    """Raw events (read with EVENT_SCHEMA) -> qualifying events with the flat data-model columns. Works on batch and
+    streaming DataFrames. Does NOT deduplicate: `parse_events` does that for batch, the streaming app does it per key.
 
     Qualifying = opened PRs, opened issues, and created comments / reviews / inline review comments.
     Times use the payload timestamps (the action's own time), not the event's top-level created_at.
@@ -121,4 +130,9 @@ def parse_events(raw: DataFrame) -> DataFrame:
         _ts(F.col("created_at")).alias("event_created_at"),
         F.input_file_name().alias("source_file"),
     )
-    return flat.filter(F.col("action_at").isNotNull()).dropDuplicates(["event_id"])
+    return flat.filter(F.col("action_at").isNotNull())
+
+
+def parse_events(raw: DataFrame) -> DataFrame:
+    """Batch entry point: `flatten_events` plus a global dedupe on the GH Archive event id."""
+    return flatten_events(raw).dropDuplicates(["event_id"])

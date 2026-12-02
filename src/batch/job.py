@@ -9,21 +9,15 @@ Safe to run again: every write is an upsert of the full value.
 
 import argparse
 import sys
-from datetime import date, timedelta
+from datetime import date
 
 from pyspark.sql import functions as F
 
 from src.batch.metrics import response_metrics, weekly_activity
-from src.common.events import EVENT_SCHEMA, parse_events
+from src.common.events import EVENT_SCHEMA, input_paths, parse_events
 from src.common.pg import upsert
 from src.common.settings import load_settings
 from src.common.spark import build_spark
-
-
-def input_paths(base: str, start: date, end: date) -> list[str]:
-    """One glob per UTC day, matching what `make ingest` writes: raw/year=/month=/day=/hour=HH.json.gz"""
-    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
-    return [f"{base}year={d:%Y}/month={d:%m}/day={d:%d}/hour=*.json.gz" for d in days]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,8 +25,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--start", type=date.fromisoformat, required=True, help="first UTC day, YYYY-MM-DD")
     ap.add_argument("--end", type=date.fromisoformat, required=True, help="last UTC day (inclusive), YYYY-MM-DD")
-    ap.add_argument("--input-base", default=s.s3a_uri(s.s3_raw_prefix), help="where the raw events live")
-    ap.add_argument("--cohort", default=s.s3a_uri("sample/repos.csv"), help="cohort CSV with repo_id, repo_name")
+    ap.add_argument("--input-base", default=s.raw_uri, help="where the raw events live")
+    ap.add_argument("--cohort", default=s.cohort_uri, help="cohort CSV with repo_id, repo_name")
     ap.add_argument("--dry-run", action="store_true", help="compute and print, do not write to Postgres")
     args = ap.parse_args(argv)
     if args.end < args.start:

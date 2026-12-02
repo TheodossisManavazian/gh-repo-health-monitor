@@ -102,3 +102,78 @@ def repo_events(repo_id: int, limit: int = 300) -> pd.DataFrame:
         id=repo_id,
         limit=limit,
     )
+
+
+@st.cache_data(ttl=30)
+def cohort_matrix() -> pd.DataFrame:
+    """Total actions for every repo and week (for the cohort heatmap)."""
+    df = _query(
+        """
+        select r.repo_name, m.week_start, m.total_actions
+        from repo_week_metrics m join repos r on r.repo_id = m.repo_id
+        """
+    )
+    df["week_start"] = pd.to_datetime(df["week_start"])
+    return df
+
+
+@st.cache_data(ttl=30)
+def repo_hour_counts(repo_id: int) -> pd.DataFrame:
+    """Human actions by ISO weekday (1 = Monday) and UTC hour, over all stored weeks."""
+    return _query(
+        """
+        select extract(isodow from action_at at time zone 'UTC')::int as dow,
+               extract(hour from action_at at time zone 'UTC')::int as hr,
+               count(*) as n
+        from events where repo_id = :id and not is_bot group by 1, 2
+        """,
+        id=repo_id,
+    )
+
+
+@st.cache_data(ttl=30)
+def repo_actor_counts(repo_id: int, week) -> pd.DataFrame:
+    """Human actions per contributor in one UTC week, most active first."""
+    return _query(
+        """
+        select actor_login, count(*) as n
+        from events
+        where repo_id = :id and not is_bot
+          and (action_at at time zone 'UTC')::date >= :week
+          and (action_at at time zone 'UTC')::date < :week + 7
+        group by actor_login order by n desc, actor_login
+        """,
+        id=repo_id,
+        week=week,
+    )
+
+
+@st.cache_data(ttl=30)
+def repo_response_times(repo_id: int) -> pd.DataFrame:
+    """Seconds to the first human response for every answered item, with the week it was opened.
+
+    Same rule as the batch job: the first comment, review or inline review comment by someone who is neither
+    the item's author nor a bot. These are the values behind the weekly medians.
+    """
+    df = _query(
+        """
+        with opened as (
+            select item_type, item_number, min(action_at) as opened_at, max(item_author_login) as author
+            from events
+            where repo_id = :id and event_type in ('PullRequestEvent', 'IssuesEvent')
+            group by item_type, item_number
+        )
+        select (date_trunc('week', o.opened_at at time zone 'UTC'))::date as week_start,
+               o.item_type,
+               extract(epoch from min(e.action_at) - o.opened_at) as seconds
+        from opened o
+        join events e
+          on e.repo_id = :id and e.item_type = o.item_type and e.item_number = o.item_number
+         and e.event_type in ('IssueCommentEvent', 'PullRequestReviewEvent', 'PullRequestReviewCommentEvent')
+         and not e.is_bot and lower(e.actor_login) <> lower(o.author) and e.action_at >= o.opened_at
+        group by o.item_type, o.item_number, o.opened_at
+        """,
+        id=repo_id,
+    )
+    df["week_start"] = pd.to_datetime(df["week_start"])
+    return df

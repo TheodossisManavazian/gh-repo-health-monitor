@@ -3,26 +3,28 @@ name: gh-health
 # Everything is published on 127.0.0.1 only, so nothing here is reachable from the network.
 # AWS_* are passed through from the host shell (the Makefile exports short-lived credentials from the
 # AWS CLI). Never put real keys in this file.
+# Application values (bucket, database name, tuning...) are NOT defaulted here: they come from config/config.yaml.
+# An empty value below means "not overridden". Only host names that depend on the Docker network are fixed here.
 
 x-pg-env: &pg-env
   POSTGRES_HOST: postgres
   POSTGRES_PORT: "5432"
-  POSTGRES_DB: ${POSTGRES_DB:-ghhealth}
-  POSTGRES_USER: ${POSTGRES_USER:-ghhealth}
-  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ghhealth}
+  POSTGRES_DB: ${POSTGRES_DB:-}
+  POSTGRES_USER: ${POSTGRES_USER:-}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
 
 # Containers that run our Spark/Python jobs. The dashboard deliberately does NOT get AWS credentials
 # until the commits drill-down (Parquet on S3) is built.
 x-job-env: &job-env
   <<: *pg-env
-  AWS_REGION: ${AWS_REGION:-us-east-1}
+  AWS_REGION: ${AWS_REGION:-}
   AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
   AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
   AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
-  S3_BUCKET: ${S3_BUCKET:-bigdata-gh-health-c54ygc}
-  S3_RAW_PREFIX: ${S3_RAW_PREFIX:-raw/}
-  S3_COMMITS_PREFIX: ${S3_COMMITS_PREFIX:-commits/}
-  S3_CHECKPOINT_PREFIX: ${S3_CHECKPOINT_PREFIX:-checkpoints/}
+  S3_BUCKET: ${S3_BUCKET:-}
+  S3_RAW_PREFIX: ${S3_RAW_PREFIX:-}
+  S3_COMMITS_PREFIX: ${S3_COMMITS_PREFIX:-}
+  S3_CHECKPOINT_PREFIX: ${S3_CHECKPOINT_PREFIX:-}
   SPARK_MASTER_URL: spark://spark-master:7077
 
 services:
@@ -67,6 +69,8 @@ services:
       SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-2g}
     volumes:
       - ./src:/app/src:ro
+      - ./config:/app/config:ro
+      - ./data:/data:ro  # local sample data (src/devdata), workers read the same paths as the driver
     # scale for benchmarks: docker compose up -d --scale spark-worker=4
 
   # One-off runner for jobs and smoke tests: `docker compose run --rm spark-app <cmd>`
@@ -81,6 +85,9 @@ services:
     environment: *job-env
     volumes:
       - ./src:/app/src
+      - ./config:/app/config:ro
+      - ./data:/data:ro
+      - checkpoints:/checkpoints  # local streaming checkpoints (stream-local runs in local mode)
 
   dashboard:
     build:
@@ -89,11 +96,15 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    environment: *pg-env
+    environment:
+      <<: *pg-env
+      STREAMLIT_THEME_PRIMARY_COLOR: "#2a78d6"
     ports:
       - "127.0.0.1:8501:8501"
     volumes:
       - ./src:/app/src:ro
+      - ./config:/app/config:ro
 
 volumes:
   pgdata:
+  checkpoints:
