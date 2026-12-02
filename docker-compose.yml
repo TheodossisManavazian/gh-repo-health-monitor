@@ -98,7 +98,11 @@ services:
         condition: service_healthy
     environment:
       <<: *pg-env
-      STREAMLIT_THEME_PRIMARY_COLOR: "#2a78d6"
+      STREAMLIT_THEME_BASE: "light"
+      STREAMLIT_THEME_PRIMARY_COLOR: "#1f5e45"
+      STREAMLIT_THEME_BACKGROUND_COLOR: "#eef0e8"
+      STREAMLIT_THEME_SECONDARY_BACKGROUND_COLOR: "#e2e6da"
+      STREAMLIT_THEME_TEXT_COLOR: "#14231b"
     ports:
       - "127.0.0.1:8501:8501"
     volumes:
