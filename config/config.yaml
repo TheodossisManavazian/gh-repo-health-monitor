@@ -44,3 +44,16 @@ streaming:
   trigger_seconds: 5
   shuffle_partitions: 8
   checkpoint_uri: s3a://${s3.bucket}/${s3.checkpoint_prefix}streaming/
+
+kafka:
+  # docker-compose sets KAFKA_BOOTSTRAP_SERVERS=kafka:9092 for the job containers (Kafka is not published to the host)
+  bootstrap_servers: localhost:9092
+  topic: gh-events
+  # 1 keeps all events in one global time order. Raise it for scaling tests: events are keyed by repo id, so each
+  # repo's events stay in order within its partition.
+  partitions: 1
+
+replay:
+  # the replay producer publishes one simulated hour of events, then waits until this many real seconds have passed.
+  # 0 = as fast as possible
+  seconds_per_hour: 5

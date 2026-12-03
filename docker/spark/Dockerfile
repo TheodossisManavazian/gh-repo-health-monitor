@@ -15,6 +15,9 @@ ARG HADOOP_AWS_VERSION=3.5.0
 ARG AWS_SDK_BUNDLE_VERSION=2.35.4
 ARG POSTGRES_JDBC_VERSION=42.7.14
 ARG S3_ANALYTICS_ACCELERATOR_VERSION=1.3.1
+ARG SPARK_KAFKA_VERSION=4.3.0
+ARG KAFKA_CLIENTS_VERSION=3.9.2
+ARG COMMONS_POOL2_VERSION=2.13.1
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openjdk-17-jre-headless procps tini \
@@ -40,7 +43,14 @@ ADD https://repo1.maven.org/maven2/org/postgresql/postgresql/${POSTGRES_JDBC_VER
 # hadoop-aws 3.5.0 declares this as a compile dependency (version from hadoop-project 3.5.0). Without it, any s3a:// access
 # fails with NoClassDefFoundError: software/amazon/s3/analyticsaccelerator/request/ObjectClient.
 ADD https://repo1.maven.org/maven2/software/amazon/s3/analyticsaccelerator/analyticsaccelerator-s3/${S3_ANALYTICS_ACCELERATOR_VERSION}/analyticsaccelerator-s3-${S3_ANALYTICS_ACCELERATOR_VERSION}.jar /opt/spark/jars/
-RUN chmod 644 /opt/spark/jars/hadoop-aws-*.jar /opt/spark/jars/bundle-*.jar /opt/spark/jars/postgresql-*.jar /opt/spark/jars/analyticsaccelerator-s3-*.jar
+# Kafka source for Structured Streaming. The connector and its three dependencies (versions from the connector's pom):
+# the connector itself, kafka-clients, the token provider, and commons-pool2. Scala 2.13 matches pyspark 4.3.0.
+ADD https://repo1.maven.org/maven2/org/apache/spark/spark-sql-kafka-0-10_2.13/${SPARK_KAFKA_VERSION}/spark-sql-kafka-0-10_2.13-${SPARK_KAFKA_VERSION}.jar /opt/spark/jars/
+ADD https://repo1.maven.org/maven2/org/apache/spark/spark-token-provider-kafka-0-10_2.13/${SPARK_KAFKA_VERSION}/spark-token-provider-kafka-0-10_2.13-${SPARK_KAFKA_VERSION}.jar /opt/spark/jars/
+ADD https://repo1.maven.org/maven2/org/apache/kafka/kafka-clients/${KAFKA_CLIENTS_VERSION}/kafka-clients-${KAFKA_CLIENTS_VERSION}.jar /opt/spark/jars/
+ADD https://repo1.maven.org/maven2/org/apache/commons/commons-pool2/${COMMONS_POOL2_VERSION}/commons-pool2-${COMMONS_POOL2_VERSION}.jar /opt/spark/jars/
+RUN chmod 644 /opt/spark/jars/hadoop-aws-*.jar /opt/spark/jars/bundle-*.jar /opt/spark/jars/postgresql-*.jar /opt/spark/jars/analyticsaccelerator-s3-*.jar \
+    /opt/spark/jars/spark-sql-kafka-*.jar /opt/spark/jars/spark-token-provider-kafka-*.jar /opt/spark/jars/kafka-clients-*.jar /opt/spark/jars/commons-pool2-*.jar
 
 # Our own Python packages (changes most often, so it comes last).
 COPY requirements-spark.txt requirements-dev.txt /tmp/
