@@ -2,6 +2,7 @@
 
     make stream-local ARGS="--once"      # sample data, local checkpoints, process everything then stop
     make stream                          # S3 raw/ and S3 checkpoints, runs until stopped
+    make stream-kafka-local              # reads the Kafka topic filled by `make replay-local` instead of files
 
 Replays the hourly files under raw/ one per micro-batch (oldest first, as far as file times allow) and keeps the
 three indicators up to date in Postgres. Values are provisional until their week closes. Three queries share one
@@ -106,7 +107,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--max-files-per-trigger", type=int, default=s.stream_max_files_per_trigger, help="hourly files per micro-batch")
     ap.add_argument("--trigger-seconds", type=int, default=s.stream_trigger_seconds, help="seconds between micro-batches when running live")
-    ap.add_argument("--once", action="store_true", help="process every available file, then stop")
+    ap.add_argument("--source", choices=["files", "kafka"], default="files", help="read the raw files directly, or the Kafka topic the replay producer fills")
+    ap.add_argument("--topic", default=s.kafka_topic, help="Kafka topic (with --source kafka)")
+    ap.add_argument("--bootstrap-servers", default=s.kafka_bootstrap_servers, help="Kafka address (with --source kafka)")
+    ap.add_argument("--once", action="store_true", help="process everything available (every file, or the whole topic so far), then stop")
     ap.add_argument("--no-events", action="store_true", help="skip the supporting events table")
     args = ap.parse_args(argv)
     base = args.input_base if args.input_base.endswith("/") else args.input_base + "/"
@@ -123,11 +127,29 @@ def main(argv: list[str] | None = None) -> int:
     # repos first: the metric tables reference it
     upsert(cohort.withColumn("in_cohort", F.lit(True)), "repos", ["repo_id"])
 
-    raw = (
-        spark.readStream.schema(EVENT_SCHEMA)
-        .option("maxFilesPerTrigger", args.max_files_per_trigger)
-        .json(base + RAW_GLOB)
-    )
+    if args.source == "kafka":
+        # Create the topic if the producer has not yet, so the consumer can be started first.
+        from src.replay.producer import ensure_topic
+
+        ensure_topic(args.bootstrap_servers, args.topic, s.kafka_partitions)
+        # Each Kafka message is one raw GH Archive JSON line (the replay producer publishes them in time order).
+        # The checkpoint stores the offsets, so a restart continues where the last run stopped.
+        raw = (
+            spark.readStream.format("kafka")
+            .option("kafka.bootstrap.servers", args.bootstrap_servers)
+            .option("subscribe", args.topic)
+            .option("startingOffsets", "earliest")
+            .option("failOnDataLoss", "false")
+            .load()
+            .select(F.from_json(F.col("value").cast("string"), EVENT_SCHEMA).alias("e"))
+            .select("e.*")
+        )
+    else:
+        raw = (
+            spark.readStream.schema(EVENT_SCHEMA)
+            .option("maxFilesPerTrigger", args.max_files_per_trigger)
+            .json(base + RAW_GLOB)
+        )
     events = flatten_events(raw).join(F.broadcast(cohort.select("repo_id")), "repo_id", "inner")
     timed = events.withColumn("action_ms", F.unix_millis("action_at")).withColumn(
         "opened_ms", F.unix_millis(F.coalesce("item_opened_at", "action_at"))

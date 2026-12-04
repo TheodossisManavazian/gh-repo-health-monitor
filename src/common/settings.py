@@ -30,6 +30,7 @@ ENV_OVERRIDES = {
     "LOW_VOLUME_MIN_ACTIONS": "metrics.low_volume_min_actions",
     "STREAM_LATENESS": "streaming.lateness",
     "RESPONSE_HORIZON_DAYS": "streaming.response_horizon_days",
+    "KAFKA_BOOTSTRAP_SERVERS": "kafka.bootstrap_servers",
 }
 
 _REF = re.compile(r"\$\{([^}]+)\}")
@@ -115,6 +116,10 @@ class Settings:
     stream_trigger_seconds: int
     stream_shuffle_partitions: int
     stream_checkpoint_uri: str
+    kafka_bootstrap_servers: str
+    kafka_topic: str
+    kafka_partitions: int
+    replay_seconds_per_hour: float
 
     def s3a_uri(self, prefix: str = "") -> str:
         """s3a:// address Spark uses to reach the bucket."""
@@ -168,4 +173,8 @@ def load_settings(path: str | Path | None = None) -> Settings:
         stream_trigger_seconds=int(c["streaming"]["trigger_seconds"]),
         stream_shuffle_partitions=int(c["streaming"]["shuffle_partitions"]),
         stream_checkpoint_uri=c["streaming"]["checkpoint_uri"],
+        kafka_bootstrap_servers=c["kafka"]["bootstrap_servers"],
+        kafka_topic=c["kafka"]["topic"],
+        kafka_partitions=int(c["kafka"]["partitions"]),
+        replay_seconds_per_hour=float(c["replay"]["seconds_per_hour"]),
     )

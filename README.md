@@ -24,7 +24,7 @@ GH Archive -> S3 raw files -> Spark (clean + compute metrics) -> PostgreSQL -> S
                                           '-> Parquet on S3 (per-commit table, drill-down view, built later)
 ```
 
-A separate Spark batch job recomputes the same metrics to check the streaming results. Kafka is added last, in front of the streaming app. Everything runs in Docker on a laptop. Only the S3 bucket is on AWS.
+A separate Spark batch job recomputes the same metrics to check the streaming results. Kafka sits in front of the streaming app (replay producer -> Kafka -> Spark). Everything runs in Docker on a laptop. Only the S3 bucket is on AWS.
 
 ## Prerequisites
 
@@ -93,6 +93,36 @@ make stream                        # keep running and pick up new files
 
 The app replays the hourly files under `raw/` one per micro-batch, in file-modification-time order, and upserts provisional values into the same tables the batch job writes. Weeks become `final` when the watermark passes their end. After a wiped database, also clear the checkpoints (`make reset-db` does both for the local volume). Files must be created in hour order: `make sample-data` does this, and an S3 ingest does not guarantee it (see the plan, Milestone 3).
 
+### How the demo works (simulation only)
+
+The full historical range is ingested into `raw/` up front. `make stream` then simulates time passing: every `trigger_seconds` (default 5) it takes the next `max_files_per_trigger` (default 1) hourly files, computes the metrics and upserts them into Postgres. A checkpoint records which files are done, so a restart resumes instead of starting over. The dashboard reads Postgres, so a page reload shows the new numbers (queries are cached for 30 seconds, there is no auto-refresh). History before the chosen fake "today" can be preloaded with `make batch`.
+
+**This pacing exists only for the proof of concept.** Replaying stored files at an arbitrary speed stands in for live data. In a real deployment nothing would be replayed or paced: new GH Archive files would be ingested as they are published each hour, and the Spark job would process each one as it arrives.
+
+### Where Kafka fits (built)
+
+```
+raw/ (S3) -> replay producer -> Kafka topic -> Spark streaming -> Postgres -> dashboard
+```
+
+- **Kafka** is a passive, ordered message log. It stores messages and does nothing until something writes to it. It does not read S3 and does not tell Spark what to do.
+- **The replay producer** is a small script of ours in its own container. It reads the hourly files from `raw/`, sorts the events by event time, and publishes each GitHub event (not a "file is ready" signal) to the topic, keyed by repo ID, at the pace we choose. The pacing described above moves here.
+- **Spark** pulls from the topic: every few seconds it reads whatever arrived since its last offset, computes the metrics and upserts Postgres.
+- **Why it is worth having:** (1) history: Kafka keeps messages after they are read, so a crashed Spark resumes from its last offset and a run can be replayed; (2) async decoupling: the producer and Spark need not run at the same speed or at the same time, and bursts are absorbed; (3) partitions keyed by repo ID keep each repo's events in order while allowing more Spark workers for the scaling tests; (4) it fixes the replay-order problem, because the producer sends events in time order instead of Spark reading files by modification time.
+- **Honest caveat:** at this data size, on one laptop, Kafka is not required. It is included to show the architecture a real streaming system would use. In production there would be no replay producer, since events would reach Kafka directly.
+
+**Run it** (Kafka starts with `make up`; start the consumer first or second, the order does not matter):
+
+```bash
+make up
+make stream-kafka-local              # terminal 1: Spark consumer, sample cohort (no AWS). `make stream-kafka` uses the S3 cohort
+make replay-local                    # terminal 2: producer, data/sample, 5 s per simulated hour
+make replay ARGS="--start 2023-11-01 --end 2023-11-07"   # same, but from S3 raw/ (needs AWS)
+make kafka-reset                     # delete the topic and the consumer checkpoint to start a replay from scratch
+```
+
+Pacing is `replay.seconds_per_hour` in `config/config.yaml` (or `--seconds-per-hour`, 0 = as fast as possible). Topic, partitions and the broker address are in the `kafka:` block. Kafka is not published to the host. The consumer runs in local mode with its checkpoint in the `checkpoints` volume. It reuses the same metric code as the file-based streaming path, only the source differs (`--source kafka`). Verified on the sample data: after `make replay-local` and `make stream-kafka-local ARGS="--once"`, `make compare-local` reports no differences.
+
 ## Comparing Batch and Streaming
 
 `make compare` recomputes the three indicators with the batch code from the same raw files and compares them with what the streaming app wrote to Postgres. It writes nothing. Use a database that holds streaming output only, because `make batch` writes the same tables.
@@ -126,6 +156,9 @@ Run `make help` for the full list.
 | `make batch-local ARGS="--start 2023-10-16 --end 2023-11-12"` | Same as `make batch`, but reads `data/sample/` instead of S3. See [Working without AWS](#working-without-aws-sample-data) |
 | `make stream-local ARGS="--once"` | Streaming app over `data/sample/`, local mode, checkpoints in the `checkpoints` volume |
 | `make stream ARGS="--once"` | Streaming app over S3 `raw/`, checkpoints on S3. Omit `--once` to keep running |
+| `make replay` / `make replay-local` | Kafka producer: publish the hourly files from S3 `raw/` (or `data/sample/`) to the topic, in event-time order, one simulated hour per `seconds_per_hour` |
+| `make stream-kafka` / `make stream-kafka-local` | Spark consumer: read the Kafka topic and update Postgres (S3 cohort / sample cohort) |
+| `make kafka-reset` | Delete the Kafka topic and the consumer checkpoint so a replay starts fresh |
 | `make sample-data-faults` | `make sample-data` plus duplicated, out-of-order and too-late events (`FAULTS=25` of each) |
 | `make compare-local ARGS="--start ... --end ..."` | Streaming results in Postgres vs. the batch answer key, over `data/sample/` |
 | `make compare ARGS="--start ... --end ..."` | The same over S3 `raw/` |

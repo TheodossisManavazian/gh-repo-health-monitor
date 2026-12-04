@@ -13,13 +13,13 @@ RUN := $(COMPOSE) run --rm spark-app
 SUBMIT := /opt/spark/bin/spark-submit
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs ps psql reset-db ingest batch smoke smoke-db smoke-pg smoke-s3 batch-local stream stream-local sample-data sample-data-faults compare compare-local test lint demo-fast demo-live
+.PHONY: help up down logs ps psql reset-db ingest batch smoke smoke-db smoke-pg smoke-s3 batch-local stream stream-local replay replay-local stream-kafka stream-kafka-local kafka-reset sample-data sample-data-faults compare compare-local test lint demo-fast demo-live
 
 help: ## Show this list
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
 
-up: ## Build and start Postgres, Spark (master + worker) and the dashboard
-	$(COMPOSE) up -d --build postgres spark-master spark-worker dashboard
+up: ## Build and start Postgres, Kafka, Spark (master + worker) and the dashboard
+	$(COMPOSE) up -d --build --wait kafka postgres spark-master spark-worker dashboard
 	@echo "Dashboard: http://localhost:8501   Spark UI: http://localhost:8080"
 
 down: ## Stop everything (keeps the database volume)
@@ -48,6 +48,22 @@ stream: ## Spark streaming app over S3 raw/, checkpoints on S3. Usage: make stre
 
 stream-local: ## Streaming app over data/sample, local mode, checkpoints in the `checkpoints` volume. Usage: make stream-local ARGS="--once"
 	$(COMPOSE) run --rm -e SPARK_MASTER_URL='local[*]' spark-app $(SUBMIT) src/streaming/job.py --input-base file:///data/sample/raw/ --cohort file:///data/sample/repos.csv --checkpoint-base file:///checkpoints/streaming/ $(ARGS)
+
+replay: ## Kafka producer: publish S3 raw/ hours to the topic in time order. Usage: make replay ARGS="--start 2023-11-01 --end 2023-11-07 --seconds-per-hour 5"
+	$(AWS_ENV) && $(COMPOSE) run --rm --no-deps spark-app python3 -m src.replay.producer $(ARGS)
+
+replay-local: ## Like `make replay` but reads data/sample (no AWS). Usage: make replay-local ARGS="--seconds-per-hour 0"
+	$(COMPOSE) run --rm --no-deps spark-app python3 -m src.replay.producer --input-base file:///data/sample/raw/ $(ARGS)
+
+stream-kafka: ## Spark consumer: read the Kafka topic, update Postgres. Cohort from S3, local mode, checkpoints in the `checkpoints` volume. Usage: make stream-kafka ARGS="--once"
+	$(AWS_ENV) && $(COMPOSE) run --rm -e SPARK_MASTER_URL='local[*]' spark-app $(SUBMIT) src/streaming/job.py --source kafka --checkpoint-base file:///checkpoints/kafka/ $(ARGS)
+
+stream-kafka-local: ## Like `make stream-kafka` with the data/sample cohort (no AWS). Usage: make stream-kafka-local ARGS="--once"
+	$(COMPOSE) run --rm -e SPARK_MASTER_URL='local[*]' spark-app $(SUBMIT) src/streaming/job.py --source kafka --cohort file:///data/sample/repos.csv --checkpoint-base file:///checkpoints/kafka/ $(ARGS)
+
+kafka-reset: ## Delete the Kafka topic and the consumer's checkpoint so a replay starts fresh (Postgres rows stay)
+	-$(COMPOSE) exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --delete --topic gh-events
+	$(COMPOSE) run --rm --no-deps spark-app rm -rf /checkpoints/kafka
 
 sample-data: ## Generate fake GH Archive data under data/sample (no AWS needed)
 	python3 -m src.devdata.generate_sample
