@@ -9,6 +9,10 @@ AWS_ENV := eval "$$(aws configure export-credentials --format env)"
 LATENESS_HOURS := $(shell sed -n 's/^ *lateness: *\([0-9][0-9]*\) hour.*/\1/p' config/config.yaml)
 FAULTS ?= 25
 
+# For long-running boto3 jobs (ingest, replay): mount the host's AWS config (read-write: boto3 saves refreshed tokens under
+# ~/.aws/login/cache) so boto3 inside the container uses the same login and refreshes its own short-lived credentials. Exported credentials (AWS_ENV) expire after ~15 minutes.
+AWS_MOUNT := -v $(HOME)/.aws:/home/spark/.aws -e AWS_PROFILE
+
 RUN := $(COMPOSE) run --rm spark-app
 SUBMIT := /opt/spark/bin/spark-submit
 
@@ -38,7 +42,7 @@ reset-db: ## Delete the database volume (re-runs db/init.sql on next `make up`)
 	$(COMPOSE) down -v
 
 ingest: ## Download GH Archive hours, keep cohort repos, upload to S3 raw/. Usage: make ingest ARGS="--start 2023-11-01 --end 2023-11-01"
-	$(AWS_ENV) && $(COMPOSE) run --rm --no-deps spark-app python3 -m src.ingest.run $(ARGS)
+	$(COMPOSE) run --rm --no-deps $(AWS_MOUNT) spark-app python3 -m src.ingest.run $(ARGS)
 
 batch: ## Run the Spark batch job over raw/ and write Postgres. Usage: make batch ARGS="--start 2023-11-01 --end 2023-11-01" (add --dry-run to skip writing)
 	$(AWS_ENV) && $(RUN) $(SUBMIT) src/batch/job.py $(ARGS)
@@ -50,7 +54,7 @@ stream-local: ## Streaming app over data/sample, local mode, checkpoints in the 
 	$(COMPOSE) run --rm -e SPARK_MASTER_URL='local[*]' spark-app $(SUBMIT) src/streaming/job.py --input-base file:///data/sample/raw/ --cohort file:///data/sample/repos.csv --checkpoint-base file:///checkpoints/streaming/ $(ARGS)
 
 replay: ## Kafka producer: publish S3 raw/ hours to the topic in time order. Usage: make replay ARGS="--start 2023-11-01 --end 2023-11-07 --seconds-per-hour 5"
-	$(AWS_ENV) && $(COMPOSE) run --rm --no-deps spark-app python3 -m src.replay.producer $(ARGS)
+	$(COMPOSE) run --rm --no-deps $(AWS_MOUNT) spark-app python3 -m src.replay.producer $(ARGS)
 
 replay-local: ## Like `make replay` but reads data/sample (no AWS). Usage: make replay-local ARGS="--seconds-per-hour 0"
 	$(COMPOSE) run --rm --no-deps spark-app python3 -m src.replay.producer --input-base file:///data/sample/raw/ $(ARGS)
