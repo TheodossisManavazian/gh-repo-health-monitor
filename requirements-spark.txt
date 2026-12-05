@@ -13,5 +13,7 @@ pyyaml==6.0.3
 # ingest (src/ingest)
 boto3==1.44.3
 requests==2.34.2
+# lets boto3 read `aws login` sessions (it refreshes them itself, see AWS_MOUNT in the Makefile)
+awscrt==0.38.2
 # replay producer (src/replay)
 confluent-kafka==2.16.2

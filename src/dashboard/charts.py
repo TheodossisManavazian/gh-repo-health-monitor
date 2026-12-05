@@ -305,19 +305,33 @@ def concentration_scatter(ov: pd.DataFrame, mode: str) -> go.Figure:
     return fig
 
 
-def cohort_heatmap(matrix: pd.DataFrame, mode: str) -> go.Figure:
-    """Repositories by week, colored by human actions (one-hue sequential)."""
+HEATMAP_TOP_N = 10
+
+
+def cohort_heatmap(matrix: pd.DataFrame, mode: str, top_n: int = HEATMAP_TOP_N) -> go.Figure:
+    """The `top_n` busiest repositories by week, colored by human actions (one-hue sequential, square-root scale so
+    quieter weeks stay visible next to the busiest ones)."""
     c = PALETTE[mode]
     pivot = matrix.pivot_table(index="repo_name", columns="week_start", values="total_actions", aggfunc="sum").fillna(0)
-    pivot = pivot.loc[pivot.sum(axis=1).sort_values().index]  # busiest at the top
+    top = pivot.sum(axis=1).nlargest(top_n).sort_values()  # ascending: the busiest repo is drawn at the top
+    pivot = pivot.loc[top.index]
     weeks = [week_label(w) for w in pivot.columns]
-    names = [r.split("/", 1)[-1] for r in pivot.index]
+    short = [r.split("/", 1)[-1] for r in pivot.index]
+    names = short if len(set(short)) == len(short) else list(pivot.index)
+    actions = pivot.to_numpy()
+    # Plotly has no sqrt color axis: color by sqrt(actions) and label the color bar with the real numbers.
+    peak = float(actions.max()) if actions.size else 0.0
+    ticks = [v for v in (0, 10, 100, 500, 1000, 2500, 5000, 10000, 25000) if v <= peak]
     fig = go.Figure(
         go.Heatmap(
-            z=pivot.to_numpy(), x=weeks, y=names, xgap=2, ygap=2, colorscale=_seq_scale(c), zmin=0,
-            colorbar=dict(thickness=8, len=0.9, outlinewidth=0, tickfont=dict(color=c["muted"])),
-            hovertemplate="%{y}<br>Week of %{x}<br><b>%{z}</b> Actions<extra></extra>",
-            **(dict(texttemplate="%{z}", textfont=dict(size=11)) if len(weeks) <= 8 else {}),
+            z=actions**0.5, text=actions.astype(int), x=weeks, y=names, xgap=2, ygap=2,
+            colorscale=_seq_scale(c), zmin=0, zmax=max(peak, 1.0) ** 0.5,
+            colorbar=dict(
+                thickness=8, len=0.9, outlinewidth=0, tickfont=dict(color=c["muted"]),
+                tickvals=[v**0.5 for v in ticks], ticktext=[f"{v:,}" for v in ticks],
+            ),
+            hovertemplate="%{y}<br>Week of %{x}<br><b>%{text}</b> Actions<extra></extra>",
+            **(dict(texttemplate="%{text}", textfont=dict(size=11)) if len(weeks) <= 8 else {}),
         )
     )
     _plain_layout(fig, c, 340, None, None)

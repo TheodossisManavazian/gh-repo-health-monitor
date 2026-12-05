@@ -4,6 +4,7 @@ Shared plumbing: both the batch job and the streaming app start from `parse_even
 """
 
 from datetime import date, timedelta
+from pathlib import Path
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
@@ -73,9 +74,22 @@ def _ts(column):
     return F.try_to_timestamp(column)
 
 
+BOTS_FILE = Path(__file__).with_name("bots.txt")
+
+
+def load_bots(path: Path = BOTS_FILE) -> list[str]:
+    """Logins from the reviewed exclusion list (one per line, # comments), lower-cased and sorted."""
+    names = {line.strip().lower() for line in path.read_text().splitlines()}
+    return sorted(n for n in names if n and not n.startswith("#"))
+
+
+BOT_LOGINS = load_bots()
+
+
 def is_bot(login):
-    """Bot rule (login ends in [bot]). The reviewed exclusion list (src/common/bots.txt) is added later."""
-    return F.coalesce(F.lower(login).endswith("[bot]"), F.lit(False))
+    """Bot rule: the login ends in [bot], or it is on the reviewed list in src/common/bots.txt."""
+    lowered = F.lower(login)
+    return F.coalesce(lowered.endswith("[bot]") | lowered.isin(BOT_LOGINS), F.lit(False))
 
 
 def flatten_events(raw: DataFrame) -> DataFrame:

@@ -32,7 +32,7 @@ A separate Spark batch job recomputes the same metrics to check the streaming re
 - **GNU make**.
 - **AWS CLI v2**, logged in as **your own** IAM user with access to the project bucket (`bigdata-gh-health-c54ygc`, `us-east-1`). Ask the repo owner for an IAM user. Don't share access keys.
 
-The Makefile exports short-lived credentials from the AWS CLI into each command (`aws configure export-credentials`). Nothing is written to disk or to `.env`. To use a named profile: `AWS_PROFILE=myprofile make smoke-s3`.
+The Makefile exports short-lived credentials from the AWS CLI into each command (`aws configure export-credentials`). Nothing is written to disk or to `.env`. To use a named profile: `AWS_PROFILE=myprofile make batch ARGS=...`.
 
 ## Quick start
 
@@ -42,7 +42,6 @@ cd gh-repo-health-monitor
 cp .env.example .env      # optional, the defaults work
 
 make up                   # build images, start Postgres, Spark master + worker, dashboard
-make smoke                # check Postgres, Spark -> Postgres, Spark -> S3
 make test                 # unit tests
 make lint                 # ruff
 ```
@@ -56,24 +55,6 @@ All published ports bind to `127.0.0.1` only. Postgres is not published to the h
 
 The first `make up` is slow (large jars). Later runs use the Docker cache.
 
-## Working without AWS (sample data)
-
-To get a populated dashboard with no AWS access, generate fake GH Archive data and run the batch job against it:
-
-```bash
-make up
-make sample-data                                              # writes data/sample/ (needs only python3 on the host)
-make batch-local ARGS="--start 2023-10-16 --end 2023-11-12"   # same job as `make batch`, reads data/sample/ instead of S3
-```
-
-Then open http://localhost:8501.
-
-- **What it generates:** 12 repos over four full weeks (2023-10-16 to 2023-11-12) with different behaviours: busy, quiet, dormant, one-person and slow to respond. It also adds bot replies, duplicate events, other event types and non-cohort repos, to exercise the filtering and dedupe. Output is deterministic (`--seed`).
-- **Layout:** `data/sample/raw/year=/month=/day=/hour=HH.json.gz` plus `data/sample/repos.csv`, the same shape `make ingest` writes. `data/` is gitignored and mounted read-only into the Spark containers.
-- **Date range:** pass the range the data covers. Weeks that the range doesn't fully cover show as provisional.
-- **Mixing with real data:** sample repo ids are 1000000 to 1000011. Rows from `make batch-local` and `make batch` end up in the same tables. To start clean, run `make reset-db` and then `make up`.
-- **Options:** `python3 -m src.devdata.generate_sample --help` (date range, seed, output directory).
-
 ## Configuration
 
 All tunable values live in one file, [`config/config.yaml`](config/config.yaml): S3 bucket and prefixes, Postgres, Spark master, ingest workers and retries, the low-volume threshold, and the streaming settings (lateness, response horizon, micro-batch size, trigger interval, shuffle partitions). Values can refer to each other (`${s3.bucket}`), so composed values like the raw-data address follow the bucket.
@@ -85,17 +66,9 @@ All tunable values live in one file, [`config/config.yaml`](config/config.yaml):
 
 ## Streaming
 
-```bash
-make stream-local ARGS="--once"    # sample data, local checkpoints, process every file then stop
-make stream ARGS="--once"          # S3 raw/, checkpoints on S3
-make stream                        # keep running and pick up new files
-```
-
-The app replays the hourly files under `raw/` one per micro-batch, in file-modification-time order, and upserts provisional values into the same tables the batch job writes. Weeks become `final` when the watermark passes their end. After a wiped database, also clear the checkpoints (`make reset-db` does both for the local volume). Files must be created in hour order: `make sample-data` does this, and an S3 ingest does not guarantee it (see the plan, Milestone 3).
-
 ### How the demo works (simulation only)
 
-The full historical range is ingested into `raw/` up front. `make stream` then simulates time passing: every `trigger_seconds` (default 5) it takes the next `max_files_per_trigger` (default 1) hourly files, computes the metrics and upserts them into Postgres. A checkpoint records which files are done, so a restart resumes instead of starting over. The dashboard reads Postgres, so a page reload shows the new numbers (queries are cached for 30 seconds, there is no auto-refresh). History before the chosen fake "today" can be preloaded with `make batch`.
+The full historical range is ingested into `raw/` up front. `make replay` then simulates time passing: it publishes one simulated hour of events to Kafka every `replay.seconds_per_hour` (default 5) real seconds, and `make stream-kafka` computes the metrics and upserts them into Postgres. A checkpoint records the Kafka offsets, so a restart resumes instead of starting over. The dashboard reads Postgres, so a page reload shows the new numbers (queries are cached for 30 seconds, there is no auto-refresh). History before the chosen fake "today" can be preloaded with `make batch`.
 
 **This pacing exists only for the proof of concept.** Replaying stored files at an arbitrary speed stands in for live data. In a real deployment nothing would be replayed or paced: new GH Archive files would be ingested as they are published each hour, and the Spark job would process each one as it arrives.
 
@@ -115,30 +88,26 @@ raw/ (S3) -> replay producer -> Kafka topic -> Spark streaming -> Postgres -> da
 
 ```bash
 make up
-make stream-kafka-local              # terminal 1: Spark consumer, sample cohort (no AWS). `make stream-kafka` uses the S3 cohort
-make replay-local                    # terminal 2: producer, data/sample, 5 s per simulated hour
-make replay ARGS="--start 2023-11-01 --end 2023-11-07"   # same, but from S3 raw/ (needs AWS)
-make kafka-reset                     # delete the topic and the consumer checkpoint to start a replay from scratch
+make stream-kafka                                        # terminal 1: Spark consumer (leave running)
+make replay ARGS="--start 2023-04-03 --end 2023-04-30"   # terminal 2: producer, from S3 raw/ (needs AWS)
+make demo-reset                                          # between runs (stop both first): clear Kafka and the replayed weeks in Postgres
 ```
 
-Pacing is `replay.seconds_per_hour` in `config/config.yaml` (or `--seconds-per-hour`, 0 = as fast as possible). Topic, partitions and the broker address are in the `kafka:` block. Kafka is not published to the host. The consumer runs in local mode with its checkpoint in the `checkpoints` volume. It reuses the same metric code as the file-based streaming path, only the source differs (`--source kafka`). Verified on the sample data: after `make replay-local` and `make stream-kafka-local ARGS="--once"`, `make compare-local` reports no differences.
+Weeks become `final` when the watermark passes their end.
+
+Pacing is `replay.seconds_per_hour` in `config/config.yaml` (or `--seconds-per-hour`, 0 = as fast as possible). Topic, partitions and the broker address are in the `kafka:` block. Kafka is not published to the host. The consumer runs in local mode with its checkpoint in the `checkpoints` volume. Verified on sample data earlier: replay, consume, then compare reported no differences.
 
 ## Comparing Batch and Streaming
 
 `make compare` recomputes the three indicators with the batch code from the same raw files and compares them with what the streaming app wrote to Postgres. It writes nothing. Use a database that holds streaming output only, because `make batch` writes the same tables.
 
 ```bash
-make sample-data-faults                  # sample data plus injected faults, writes data/sample/injected.json
-make reset-db && make up                 # empty tables, empty checkpoints
-make stream-local ARGS="--once"
-make compare-local ARGS="--start 2023-10-16 --end 2023-11-12"
+make compare ARGS="--start 2023-04-03 --end 2023-04-30"   # same day range the stream replayed
 ```
 
 - **Result:** exit code 0 and `PASS` when there are no differences, 1 and `FAIL` otherwise. `--report out.csv` writes every difference, `--limit N` sets how many are printed.
 - **Compared:** contributors, total and top-3 actions, top-3 share, low-volume flag, items opened, answered, median response time. Zero-activity weeks are ignored on both sides, and `status` is not compared.
 - **Cutoff differences:** the split between unanswered and not-yet-eligible (and the 7-day fraction) depends on when follow-up is measured to. If everything else agrees they are listed as `cutoff` and only fail with `--strict`.
-- **Injected faults:** `make sample-data-faults FAULTS=25` adds that many events of each kind: duplicated across two files, out of order but inside the lateness allowance (must be counted), and too late (the streaming app must drop them, so `make compare-local` leaves them out of the batch input). The lateness comes from `streaming.lateness` in `config/config.yaml`. Running `make sample-data` again removes the faults.
-- **S3:** `make compare ARGS="--start ... --end ..."`, with the same day range the stream replayed.
 
 ## Commands
 
@@ -152,21 +121,12 @@ Run `make help` for the full list.
 | `make reset-db` | Delete the database volume. `db/init.sql` runs again on the next `make up` |
 | `make ingest ARGS="--start 2023-11-01 --end 2023-11-01"` | Download GH Archive hours, keep only the cohort repos, upload to `s3://<bucket>/raw/` with a manifest. Resumable. About 5 min per day with 4 workers (`--workers N`) |
 | `make batch ARGS="--start 2023-11-01 --end 2023-11-01"` | Spark batch job: read `raw/`, compute the three indicators, upsert into Postgres. Add `--dry-run` to print without writing. Safe to rerun |
-| `make sample-data` | Generate fake GH Archive data under `data/sample/`. No AWS needed |
-| `make batch-local ARGS="--start 2023-10-16 --end 2023-11-12"` | Same as `make batch`, but reads `data/sample/` instead of S3. See [Working without AWS](#working-without-aws-sample-data) |
-| `make stream-local ARGS="--once"` | Streaming app over `data/sample/`, local mode, checkpoints in the `checkpoints` volume |
-| `make stream ARGS="--once"` | Streaming app over S3 `raw/`, checkpoints on S3. Omit `--once` to keep running |
-| `make replay` / `make replay-local` | Kafka producer: publish the hourly files from S3 `raw/` (or `data/sample/`) to the topic, in event-time order, one simulated hour per `seconds_per_hour` |
-| `make stream-kafka` / `make stream-kafka-local` | Spark consumer: read the Kafka topic and update Postgres (S3 cohort / sample cohort) |
-| `make kafka-reset` | Delete the Kafka topic and the consumer checkpoint so a replay starts fresh |
-| `make sample-data-faults` | `make sample-data` plus duplicated, out-of-order and too-late events (`FAULTS=25` of each) |
-| `make compare-local ARGS="--start ... --end ..."` | Streaming results in Postgres vs. the batch answer key, over `data/sample/` |
-| `make compare ARGS="--start ... --end ..."` | The same over S3 `raw/` |
-| `make smoke` | All connection checks (`smoke-db`, `smoke-pg`, `smoke-s3`) |
+| `make replay` | Kafka producer: publish the hourly files from S3 `raw/` to the topic, in event-time order, one simulated hour per `seconds_per_hour` |
+| `make stream-kafka` | Spark consumer: read the Kafka topic and update Postgres |
+| `make kafka-reset` | Delete the Kafka topic and the consumer checkpoint so a replay starts fresh (Postgres rows stay) |
+| `make demo-reset` | `kafka-reset` plus deleting Postgres rows from `DEMO_START` (default 2023-04-03) on. Run it between demo runs, with the consumer and replay stopped |
+| `make compare ARGS="--start ... --end ..."` | Streaming results in Postgres vs. the batch answer key, over S3 `raw/` |
 | `make test` / `make lint` | pytest / ruff, run inside the Spark image |
-| `make demo-fast` / `make demo-live` | Not built yet (placeholders) |
-
-`smoke-s3` writes a small temporary dataset under `s3://<bucket>/_smoke/` and deletes it afterwards.
 
 ## Layout
 

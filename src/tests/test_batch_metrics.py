@@ -15,7 +15,7 @@ from src.batch.metrics import (
     weekly_activity,
     weeks_between,
 )
-from src.common.events import EVENT_SCHEMA, parse_events
+from src.common.events import EVENT_SCHEMA, is_bot, parse_events
 
 START, END = date(2023, 10, 30), date(2023, 11, 12)
 WEEK1, WEEK2 = date(2023, 10, 30), date(2023, 11, 6)
@@ -161,3 +161,11 @@ def test_response_metrics(spark, parsed):
 def test_every_item_is_in_exactly_one_bucket(spark, parsed):
     for r in response_metrics(parsed, START, END).collect():
         assert r["items_opened"] == r["answered"] + r["unanswered"] + r["not_yet_eligible"]
+
+
+def test_is_bot_rules(spark):
+    df = spark.createDataFrame(
+        [("dependabot[bot]",), ("K8S-CI-ROBOT",), ("alice",), ("mrbbot",), (None,)], "login string"
+    )
+    got = {r.login: r.flag for r in df.select("login", is_bot("login").alias("flag")).collect()}
+    assert got == {"dependabot[bot]": True, "K8S-CI-ROBOT": True, "alice": False, "mrbbot": False, None: False}

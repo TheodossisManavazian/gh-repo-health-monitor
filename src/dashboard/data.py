@@ -17,6 +17,12 @@ def _query(sql: str, **params) -> pd.DataFrame:
         return pd.read_sql(text(sql), conn, params=params)
 
 
+def version() -> tuple:
+    """Cheap "did the pipeline write anything new?" marker. Not cached: the live refresh polls it every few seconds."""
+    row = _query("select max(updated_at) as last_write, count(*) as n from repo_week_metrics").iloc[0]
+    return (str(row["last_write"]), int(row["n"]))
+
+
 @st.cache_data(ttl=30)
 def weeks() -> pd.DataFrame:
     """Every week we have metrics for, newest first, with how much of it is final."""
