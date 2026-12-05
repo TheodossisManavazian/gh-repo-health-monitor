@@ -1,0 +1,87 @@
+# Bot accounts that do NOT end in "[bot]" (those are caught by the suffix rule in src/common/events.py).
+# One GitHub login per line, case-insensitive. Lines starting with # are ignored.
+#
+# Built by reviewing the busiest accounts in the Jan-Mar 2023 cohort data that looked automated: names containing
+# bot/robot/ci/automation, and accounts whose activity is almost all issue comments across many items. Accounts that
+# only look bot-like by name but are people (for example mrbbot, gbotrel, andreubotella) are deliberately NOT here.
+# When in doubt, leave an account out: a missed bot adds noise, a wrongly excluded person removes real signal.
+
+# Kubernetes / CNCF / OpenShift ecosystem
+k8s-ci-robot
+k8s-triage-robot
+openshift-ci-robot
+openshift-merge-robot
+openshift-cherrypick-robot
+knative-prow-robot
+tekton-robot
+kubevirt-bot
+kubermatic-bot
+metal3-io-bot
+jetstack-bot
+eks-distro-bot
+kyma-bot
+kyber-ci-bot
+
+# Rust
+rustbot
+rust-timer
+rust-log-analyzer
+bors
+craterbot
+rfcbot
+
+# Other project bots
+ti-chi-bot
+vscodetriagebot
+bedevere-bot
+elasticsearchmachine
+r-ryantm
+liferay-continuous-integration
+cmsbuild
+moosebuild
+freecadci
+e3sm-autotester
+ci-tester-lunarg
+llamatester
+acrolinxatmsft1
+nixos-discourse
+metersphere-bot
+bitnami-bot
+entitybot
+flathubbot
+contentful-ecosystem-bot
+oca-git-bot
+platops-pr-bot
+pagopa-github-bot
+nnfw-bot
+asyncapi-bot
+mdn-bot
+googlemaps-bot
+nr-opensource-bot
+google-oss-bot
+librenms-bot
+px4buildbot
+cf-bottom
+balena-ci
+devstudio-release
+stellarbot
+pirate-bot
+bits-bot
+fekide-bot
+jnkpercona
+github-jira-sync-bot
+cbl-mariner-bot
+sourcegraph-bot
+
+# Company and service bots
+codecov-commenter
+coveralls
+claassistant
+facebook-github-bot
+dotnet-maestro-bot
+yoshi-automation
+yoshi-code-bot
+cdklabs-automation
+renovate-bot
+snyk-bot
+pyup-bot
