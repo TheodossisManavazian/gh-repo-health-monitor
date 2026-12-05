@@ -31,7 +31,7 @@ left, right = st.columns(2)
 with left:
     card("Breadth Versus Concentration", charts.concentration_scatter(ov, mode))
 with right:
-    card("Actions by Repository and Week", charts.cohort_heatmap(data.cohort_matrix(), mode))
+    card(f"Busiest {charts.HEATMAP_TOP_N} Repositories by Week", charts.cohort_heatmap(data.cohort_matrix(), mode))
 
 section("All Repositories")
 f1, f2 = st.columns([3, 1], vertical_alignment="center")
