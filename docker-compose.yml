@@ -115,6 +115,55 @@ services:
       - ./data:/data:ro
       - checkpoints:/checkpoints  # local streaming checkpoints (stream-local runs in local mode)
 
+  # Always-on simulated live feed (`make live`). The producer replays hourly files into Kafka at replay.seconds_per_hour
+  # and remembers its place in Postgres (replay_state), so it resumes after a restart. The consumer is the Spark
+  # streaming job writing the metrics to Postgres. Reads data/sample by default, set REPLAY_INPUT_BASE and LIVE_COHORT for S3.
+  producer:
+    image: gh-health-spark
+    profiles: ["live"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    command: ["python3", "-m", "src.replay.producer", "--follow"]
+    environment:
+      <<: *job-env
+      AWS_PROFILE: ${AWS_PROFILE:-}
+      REPLAY_INPUT_BASE: ${REPLAY_INPUT_BASE:-file:///data/sample/raw/}
+      REPLAY_ANCHOR: ${REPLAY_ANCHOR:-}
+      REPLAY_SECONDS_PER_HOUR: ${REPLAY_SECONDS_PER_HOUR:-}
+    volumes:
+      - ./src:/app/src:ro
+      - ./config:/app/config:ro
+      - ./data:/data:ro
+      - ${HOME}/.aws:/home/spark/.aws
+
+  consumer:
+    image: gh-health-spark
+    profiles: ["live"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    command:
+      - /opt/spark/bin/spark-submit
+      - src/streaming/job.py
+      - --source=kafka
+      - --checkpoint-base=file:///checkpoints/kafka/
+      - --cohort=${LIVE_COHORT:-file:///data/sample/repos.csv}
+    environment:
+      <<: *job-env
+      SPARK_MASTER_URL: local[*]
+    volumes:
+      - ./src:/app/src:ro
+      - ./config:/app/config:ro
+      - ./data:/data:ro
+      - checkpoints:/checkpoints
+
   dashboard:
     build:
       context: .

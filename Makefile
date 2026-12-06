@@ -16,7 +16,7 @@ RUN := $(COMPOSE) run --rm spark-app
 SUBMIT := /opt/spark/bin/spark-submit
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs ps psql reset-db ingest batch replay stream-kafka kafka-reset demo-reset compare test lint
+.PHONY: help up down logs ps psql reset-db ingest batch replay stream-kafka kafka-reset demo-reset live live-down live-logs live-reset compare test lint
 
 help: ## Show this list
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
@@ -61,6 +61,23 @@ demo-reset: kafka-reset ## Reset the live demo: clear Kafka + checkpoint and del
 		-c "delete from repo_week_metrics where week_start >= '$(DEMO_START)';" \
 		-c "delete from repo_response_metrics where week_start >= '$(DEMO_START)';" \
 		-c "delete from events where action_at >= '$(DEMO_START)';"
+
+# Always-on simulated live feed. START is the simulated "today": everything before it loads at once, then time advances
+# at replay.seconds_per_hour. Reads data/sample by default. For S3: REPLAY_INPUT_BASE=s3a://.../raw/ LIVE_COHORT=s3a://.../repos.csv
+live: ## Start the always-on producer + consumer. Usage: make live START=2023-10-23 [SECONDS_PER_HOUR=0.5] (resumes where it stopped)
+	REPLAY_ANCHOR='$(START)' REPLAY_SECONDS_PER_HOUR='$(SECONDS_PER_HOUR)' $(COMPOSE) --profile live up -d --no-deps producer consumer
+	@echo "Producer and consumer running. Follow with: make live-logs   Dashboard: http://localhost:8501"
+
+live-down: ## Stop the always-on producer + consumer (progress is kept; `make live` resumes)
+	$(COMPOSE) --profile live stop producer consumer
+
+live-logs: ## Follow the producer and consumer logs
+	$(COMPOSE) --profile live logs -f --tail=50 producer consumer
+
+live-reset: live-down kafka-reset ## Start the live feed over: stop it, clear Kafka, the checkpoint, the replay position and all metrics in Postgres
+	$(COMPOSE) exec -T postgres psql -U ghhealth ghhealth -v ON_ERROR_STOP=1 \
+		-c "truncate events, repo_week_metrics, repo_response_metrics;" \
+		-c "drop table if exists replay_state;"
 
 compare: ## Check streaming results in Postgres against the batch answer key (S3 raw/). Usage: make compare ARGS="--start 2023-11-01 --end 2023-11-30"
 	$(AWS_ENV) && $(RUN) $(SUBMIT) src/compare/run.py $(ARGS)
