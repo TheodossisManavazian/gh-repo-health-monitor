@@ -257,8 +257,7 @@ def lifetime_totals() -> dict:
     """Cohort-wide totals over everything stored so far."""
     row = _query(
         """
-        select count(*) as actions, count(distinct actor_login) as contributors, count(distinct repo_id) as repos,
-               count(distinct (date_trunc('week', action_at at time zone 'UTC'))::date) as weeks
+        select count(*) as actions, count(distinct actor_login) as contributors, count(distinct repo_id) as repos
         from events where not is_bot and action_at < :through
         """
     ).iloc[0]

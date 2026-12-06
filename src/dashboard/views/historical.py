@@ -14,11 +14,10 @@ if history.empty:
     st.stop()
 
 totals = data.lifetime_totals()
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Weeks Covered", f"{int(totals['weeks']):,}")
-c2.metric("Human Actions", f"{int(totals['actions']):,}")
-c3.metric("Unique Contributors", f"{int(totals['contributors']):,}")
-c4.metric("Repositories Active", f"{int(totals['repos']):,}")
+c1, c2, c3 = st.columns(3)
+c1.metric("Human Actions", f"{int(totals['actions']):,}")
+c2.metric("Unique Contributors", f"{int(totals['contributors']):,}")
+c3.metric("Repositories Active", f"{int(totals['repos']):,}")
 
 section("Cohort Lifespan")
 left, right = st.columns(2)
