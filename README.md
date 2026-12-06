@@ -54,7 +54,7 @@ All published ports bind to `127.0.0.1` only. Postgres and Kafka are not publish
 
 ## Running the Live Demo
 
-Start the consumer and the producer in two terminals, then open the dashboard. With the **Live** toggle on, the dashboard polls every 5 seconds and redraws as new weeks arrive.
+Start the consumer and the producer in two terminals, then open the dashboard. The dashboard shows whatever is in Postgres on each load. Its **Live** toggle (off by default) polls every 5 seconds and redraws as new data arrives.
 
 ```bash
 make up
@@ -65,6 +65,20 @@ make demo-reset                                          # between runs (stop bo
 
 - **Pacing:** `replay.seconds_per_hour` in `config/config.yaml`, or `--seconds-per-hour` (0 means as fast as possible).
 - **Reset:** `make demo-reset` clears the Kafka topic and checkpoint, then deletes Postgres rows from `DEMO_START` (default 2023-04-03) onward. History before that date stays as the batch baseline.
+
+### Always-On Mode
+
+`make live` runs the producer and the Spark consumer as background services, so the backend keeps advancing without a terminal. Everything before `START` loads at once, then simulated time advances at `replay.seconds_per_hour`. Come back later and the dashboard has more weeks in the dropdown, and the **Historical** page (cohort totals, cumulative actions, per-repository lifetime table) has grown with them. The header shows the simulated clock.
+
+```bash
+make live START=2023-10-23   # start (or resume where it stopped)
+make live SECONDS_PER_HOUR=0.5   # change the pace (a week passes in about 84 seconds)
+make live-logs               # follow producer and consumer
+make live-down               # stop, progress is kept
+make live-reset              # start over: clears Kafka, the checkpoint and all metrics
+```
+
+It reads `data/sample` by default. For S3, set `REPLAY_INPUT_BASE` and `LIVE_COHORT` (and `AWS_PROFILE`) before `make live`. The producer keeps checking for new hourly files once it has published everything available.
 
 ### Local Sample Data
 
