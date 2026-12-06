@@ -21,6 +21,7 @@ ENV_OVERRIDES = {
     "S3_RAW_PREFIX": "s3.raw_prefix",
     "S3_COMMITS_PREFIX": "s3.commits_prefix",
     "S3_CHECKPOINT_PREFIX": "s3.checkpoint_prefix",
+    "S3_EVENTS_PREFIX": "s3.events_prefix",
     "POSTGRES_HOST": "postgres.host",
     "POSTGRES_PORT": "postgres.port",
     "POSTGRES_DB": "postgres.db",
@@ -95,8 +96,10 @@ class Settings:
     s3_raw_prefix: str
     s3_commits_prefix: str
     s3_checkpoint_prefix: str
+    s3_events_prefix: str
     s3_cohort_key: str
     raw_uri: str
+    events_uri: str
     cohort_uri: str
     pg_host: str
     pg_port: int
@@ -158,8 +161,10 @@ def load_settings(path: str | Path | None = None) -> Settings:
         s3_raw_prefix=c["s3"]["raw_prefix"],
         s3_commits_prefix=c["s3"]["commits_prefix"],
         s3_checkpoint_prefix=c["s3"]["checkpoint_prefix"],
+        s3_events_prefix=c["s3"]["events_prefix"],
         s3_cohort_key=c["s3"]["cohort_key"],
         raw_uri=c["s3"]["raw_uri"],
+        events_uri=c["s3"]["events_uri"],
         cohort_uri=c["s3"]["cohort_uri"],
         pg_host=c["postgres"]["host"],
         pg_port=int(c["postgres"]["port"]),

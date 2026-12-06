@@ -21,7 +21,7 @@ GH Archive -> S3 raw files -> replay producer -> Kafka -> Spark Structured Strea
 - **Batch:** a Spark job reads `raw/`, computes the three indicators, and upserts them into Postgres. It loads history and serves as the reference for the streaming path.
 - **Replay and Kafka:** a producer publishes the hourly files to a Kafka topic in event-time order, one simulated hour per configurable interval. Messages are keyed by repository ID so each repository's events stay ordered.
 - **Streaming:** a Spark consumer reads the topic, computes the metrics, and upserts Postgres. A checkpoint stores the Kafka offsets, so a restart resumes where it stopped. Weeks become `final` once the watermark passes their end.
-- **Lifetime:** a Spark batch job recomputes the cohort-wide aggregates behind the Historical page (`cohort_week_totals`, `repo_lifetime`) from the raw files each time a week finishes. It reuses the batch metric code, so the dashboard only reads small tables.
+- **Lifetime:** each time a week finishes, a Spark batch job compacts the new raw days into a Parquet events layer (`events/`, one partition per UTC day), reads only the events since its last run, and adds them to a small state in Postgres (`lifetime_actor_weeks`, `lifetime_items`). From that state it updates the cohort-wide aggregates behind the Historical page (`cohort_week_totals`, `repo_lifetime`). It reuses the batch metric code, and the dashboard only reads the small output tables. The state is rebuilt from the whole Parquet layer when it is missing, the cutoff moves back, or a run died half way.
 - **Dashboard:** Streamlit reads Postgres and refreshes itself when the pipeline writes new data.
 
 Everything runs in Docker on one machine. Only the S3 bucket lives on AWS. Event fields, tables, and metric rules are in [docs/data_model.md](docs/data_model.md).
@@ -100,7 +100,7 @@ Run `make help` for the full list.
 | `make reset-db` | Delete the database volume. `db/init.sql` runs again on the next `make up` |
 | `make ingest ARGS="--start 2023-11-01 --end 2023-11-01"` | Download GH Archive hours, keep only the cohort repos, upload to `s3://<bucket>/raw/` with a manifest. Resumable. About 5 minutes per day with 4 workers (`--workers N`) |
 | `make batch ARGS="--start 2023-11-01 --end 2023-11-01"` | Spark batch job: read `raw/`, compute the three indicators, upsert into Postgres. Add `--dry-run` to print without writing. Safe to rerun |
-| `make lifetime ARGS="--through 2023-11-06"` | Recompute the Historical page tables from `raw/` once (omit `--through` for all data, `--dry-run` to skip writing). `make live` does this by itself whenever a week finishes |
+| `make lifetime ARGS="--through 2023-11-06"` | Update the Historical page tables once: compact new raw days, add the newest events (omit `--through` for all data, `--dry-run` recomputes from `raw/` without writing). `make live` does this by itself whenever a week finishes. The Parquet layer is a cache of `raw/` and safe to delete |
 | `make live START=2023-10-23` | Start the always-on producer and consumer (resumes where it stopped). Add `SECONDS_PER_WEEK=20` to change the pace |
 | `make live-down` / `make live-logs` | Stop (progress kept) / follow the producer and consumer logs |
 | `make live-reset` | Start the live feed over: clears Kafka, the checkpoint, the replay position and all metrics |

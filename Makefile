@@ -43,7 +43,7 @@ ingest: ## Download GH Archive hours, keep cohort repos, upload to S3 raw/. Usag
 batch: ## Run the Spark batch job over raw/ and write Postgres. Usage: make batch ARGS="--start 2023-11-01 --end 2023-11-01" (add --dry-run to skip writing)
 	$(AWS_ENV) && $(RUN) $(SUBMIT) src/batch/job.py $(ARGS)
 
-lifetime: ## Recompute the Historical page tables from raw/ once. Usage: make lifetime ARGS="--through 2023-11-06" (omit for all data; --dry-run to skip writing)
+lifetime: ## Update the Historical page tables once (compacts new raw days, adds the newest events). Usage: make lifetime ARGS="--through 2023-11-06" (omit for all data; --dry-run to skip writing)
 	$(AWS_ENV) && $(RUN) $(SUBMIT) src/batch/lifetime.py $(ARGS)
 
 # Always-on simulated live feed. START is the simulated "today": everything before it loads at once, then time advances
@@ -63,7 +63,7 @@ live-reset: live-down ## Start the live feed over: stop it, clear Kafka, the che
 	$(COMPOSE) run --rm --no-deps spark-app rm -rf /checkpoints/kafka
 	$(COMPOSE) exec -T postgres psql -U ghhealth ghhealth -v ON_ERROR_STOP=1 \
 		-c "truncate events, repo_week_metrics, repo_response_metrics;" \
-		-c "drop table if exists replay_state, cohort_week_totals, repo_lifetime, lifetime_meta;"
+		-c "drop table if exists replay_state, cohort_week_totals, repo_lifetime, lifetime_meta, lifetime_actor_weeks, lifetime_items;"
 
 compare: ## Check streaming results in Postgres against the batch answer key (S3 raw/). Usage: make compare ARGS="--start 2023-11-01 --end 2023-11-30"
 	$(AWS_ENV) && $(RUN) $(SUBMIT) src/compare/run.py $(ARGS)

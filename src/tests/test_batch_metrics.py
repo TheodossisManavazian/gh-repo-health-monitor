@@ -4,17 +4,30 @@ Range: 2023-10-30 (a Monday) .. 2023-11-12, so two full UTC weeks, data ends 202
 """
 
 import json
-from datetime import date
+from datetime import date, datetime
+from itertools import pairwise
 
 import pytest
 from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
 
 from src.batch.metrics import (
+    ACTOR_WEEKS_SCHEMA,
+    ITEM_KEY,
+    ITEMS_SCHEMA,
+    actor_week_counts,
     cohort_totals,
+    cohort_totals_from_state,
     cohort_week_totals,
+    empty_actor_weeks,
+    empty_items,
+    lifetime_from_state,
+    merge_actor_weeks,
+    merge_items,
     monday_of,
     repo_lifetime,
     response_metrics,
+    week_totals_from_state,
     weekly_activity,
     weeks_between,
 )
@@ -201,3 +214,50 @@ def test_lifetime_through_leaves_out_later_events(spark, parsed):
     assert r["pr_median"] == pytest.approx(2 * 3600)  # PR #4 has no response before the cutoff
     assert list(rows(cohort_week_totals(parsed, through), "week_start")) == [(WEEK1,)]
     assert cohort_totals(parsed, through).first()["contributors"] == 5
+
+
+def run_incremental(spark, parsed, cuts):
+    """Feed the events through the incremental state one window at a time (the way the lifetime job does)."""
+    aw, items = empty_actor_weeks(spark), empty_items(spark)
+    bounds = [None, *cuts, None]
+    for lo, hi in pairwise(bounds):
+        window = parsed
+        if lo is not None:
+            window = window.filter(F.col("action_at") >= F.lit(datetime(lo.year, lo.month, lo.day)))
+        if hi is not None:
+            window = window.filter(F.col("action_at") < F.lit(datetime(hi.year, hi.month, hi.day)))
+        aw_next = merge_actor_weeks(aw, actor_week_counts(window))
+        changed = merge_items(items, window)
+        items_next = items.join(changed.select(*ITEM_KEY), ITEM_KEY, "left_anti").unionByName(changed)
+        # a real run reads the state back from Postgres: cut the query plan here, it would grow with every window
+        aw = spark.createDataFrame(aw_next.collect(), ACTOR_WEEKS_SCHEMA)
+        items = spark.createDataFrame(items_next.collect(), ITEMS_SCHEMA)
+    return aw, items
+
+
+@pytest.mark.parametrize(
+    "cuts",
+    [
+        [date(2023, 11, 6)],  # at a week boundary
+        [date(2023, 11, 1), date(2023, 11, 6), date(2023, 11, 9)],  # mid-week, and the PR #4 reply lands in a later window
+        [date(2023, 10, 31), date(2023, 11, 1), date(2023, 11, 2), date(2023, 11, 8), date(2023, 11, 9)],
+    ],
+)
+def test_incremental_state_equals_full_recompute(spark, parsed, cuts):
+    aw, items = run_incremental(spark, parsed, cuts)
+    got = rows(lifetime_from_state(aw, items), "repo_id")
+    want = rows(repo_lifetime(parsed), "repo_id")
+    assert got.keys() == want.keys()
+    for key, expected in want.items():
+        for column, value in expected.items():
+            assert got[key][column] == pytest.approx(value), (key, column)
+    assert rows(week_totals_from_state(aw), "week_start") == rows(cohort_week_totals(parsed), "week_start")
+    assert cohort_totals_from_state(aw).first() == cohort_totals(parsed).first()
+
+
+def test_first_response_found_in_a_later_window(spark, parsed):
+    # PR #4 is opened Oct 31 and answered Nov 8: with a cut between them the state must update the item
+    _, items = run_incremental(spark, parsed, [date(2023, 11, 6)])
+    pr4 = {r["item_number"]: r for r in items.collect()}[4]
+    assert pr4["first_response_at"] is not None
+    assert (pr4["first_response_at"] - pr4["opened_at"]).total_seconds() == 8 * 86400

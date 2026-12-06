@@ -84,7 +84,33 @@ CREATE TABLE IF NOT EXISTS lifetime_meta (
     computed_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     actions       BIGINT      NOT NULL,
     contributors  BIGINT      NOT NULL,
-    repos         BIGINT      NOT NULL
+    repos         BIGINT      NOT NULL,
+    state_through   DATE,                 -- the state tables below hold every event before this day
+    pending_through DATE                  -- set when a run starts, equals state_through once it finished
+);
+-- State the lifetime job keeps between runs, so a run only reads the newest events.
+CREATE TABLE IF NOT EXISTS lifetime_actor_weeks (
+    repo_id      BIGINT NOT NULL,
+    actor_login  TEXT   NOT NULL,
+    week_start   DATE   NOT NULL,
+    actions      BIGINT NOT NULL,
+    PRIMARY KEY (repo_id, actor_login, week_start)
+);
+CREATE TABLE IF NOT EXISTS lifetime_items (
+    repo_id            BIGINT NOT NULL,
+    item_type          TEXT   NOT NULL,
+    item_number        BIGINT NOT NULL,
+    opened_at          TIMESTAMPTZ,
+    item_author        TEXT,
+    first_response_at  TIMESTAMPTZ,
+    PRIMARY KEY (repo_id, item_type, item_number)
+);
+-- Which raw days are in the Parquet events layer, and how many hourly files each had when compacted.
+CREATE TABLE IF NOT EXISTS compacted_days (
+    day          DATE        PRIMARY KEY,
+    files        INTEGER     NOT NULL,
+    events       BIGINT      NOT NULL,
+    compacted_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- One row per expected GH Archive hour (from the ingest manifest). Drives data-quality labels.

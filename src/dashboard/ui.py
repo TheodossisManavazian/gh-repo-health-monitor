@@ -28,7 +28,7 @@ def ruler(share, contributors) -> str:
         return '<div class="gauge"><div class="gauge-head"><span>Top-3 Share</span><b>n/a</b></div></div>'
     on = round(float(share) * 40)
     hot = share >= 0.8 and int(contributors) > 3
-    ticks = "".join(f'<i class="on"></i>' if k < on else "<i></i>" for k in range(40))
+    ticks = "".join('<i class="on"></i>' if k < on else "<i></i>" for k in range(40))
     note = "3 or fewer contributors, so 100% by construction" if int(contributors) <= 3 else f"{int(contributors)} contributors this week"
     return (
         f'<div class="gauge"><div class="gauge-head"><span>Top-3 Share</span><b class="{"hot" if hot else ""}">{share * 100:.0f}%</b></div>'

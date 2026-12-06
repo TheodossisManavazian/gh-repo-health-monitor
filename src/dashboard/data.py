@@ -228,7 +228,7 @@ def _snapshot(sql: str, columns: list[str]) -> pd.DataFrame:
     """Read a lifetime table. Empty (not an error) before the lifetime job has created or filled it."""
     try:
         return _query(sql)
-    except SQLAlchemyError:
+    except (SQLAlchemyError, pd.errors.DatabaseError):  # read_sql re-raises driver errors as its own type
         return pd.DataFrame(columns=columns)
 
 

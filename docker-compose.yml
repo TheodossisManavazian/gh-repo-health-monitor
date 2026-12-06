@@ -25,6 +25,7 @@ x-job-env: &job-env
   S3_RAW_PREFIX: ${S3_RAW_PREFIX:-}
   S3_COMMITS_PREFIX: ${S3_COMMITS_PREFIX:-}
   S3_CHECKPOINT_PREFIX: ${S3_CHECKPOINT_PREFIX:-}
+  S3_EVENTS_PREFIX: ${S3_EVENTS_PREFIX:-}
   SPARK_MASTER_URL: spark://spark-master:7077
   KAFKA_BOOTSTRAP_SERVERS: kafka:9092
 
@@ -114,6 +115,7 @@ services:
       - ./config:/app/config:ro
       - ./data:/data:ro
       - checkpoints:/checkpoints  # local streaming checkpoints (stream-local runs in local mode)
+      - events:/events
 
   # Always-on simulated live feed (`make live`). The producer replays hourly files into Kafka at replay.seconds_per_hour
   # and remembers its place in Postgres (replay_state), so it resumes after a restart. The consumer is the Spark
@@ -165,7 +167,8 @@ services:
       - checkpoints:/checkpoints
 
   # Lifetime aggregates for the Historical page. A light watcher: when the dashboard's set of finished weeks changes it
-  # starts one spark-submit of src/batch/lifetime.py over the raw files, which rewrites cohort_week_totals and repo_lifetime.
+  # starts one spark-submit of src/batch/lifetime.py: it compacts new raw days to Parquet, adds the newest events to the state
+  # tables and updates cohort_week_totals and repo_lifetime.
   lifetime:
     image: gh-health-spark
     profiles: ["live"]
@@ -180,6 +183,7 @@ services:
       - --follow
       - --input-base=${REPLAY_INPUT_BASE:-file:///data/sample/raw/}
       - --cohort=${LIVE_COHORT:-file:///data/sample/repos.csv}
+      - --events-base=${LIVE_EVENTS_BASE:-file:///events/}
     environment:
       <<: *job-env
       SPARK_MASTER_URL: local[*]
@@ -187,6 +191,7 @@ services:
       - ./src:/app/src:ro
       - ./config:/app/config:ro
       - ./data:/data:ro
+      - events:/events  # the Parquet events layer (a cache of raw/, safe to delete)
 
   dashboard:
     build:
@@ -212,3 +217,4 @@ volumes:
   pgdata:
   kafkadata:
   checkpoints:
+  events:
