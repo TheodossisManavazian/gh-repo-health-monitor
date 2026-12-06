@@ -130,7 +130,7 @@ make live START=<YYYY-MM-DD>
 ### During the Demo
 
 ```bash
-make live SECONDS_PER_WEEK=20    # change the pace (a week of data passes in 20 real seconds)
+make live SECONDS_PER_WEEK=20    # change the pace (default 60: a week of data passes in 60 real seconds)
 make live-logs                   # follow the producer, consumer and lifetime watcher
 make live-down                   # stop them, progress is kept and `make live` resumes
 make down                        # stop everything, live services included

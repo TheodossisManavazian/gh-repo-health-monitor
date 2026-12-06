@@ -155,13 +155,13 @@ def compute(args: argparse.Namespace, spark=None) -> int:
             meta = conn.execute("SELECT state_through, pending_through FROM lifetime_meta WHERE id = 1").fetchone()
             known = dict(conn.execute("SELECT day, files FROM compacted_days").fetchall())
 
-        # 1. compaction: raw days up to the cutoff day whose file count is new or changed
+        # 1. compaction: raw days whose file count is new or changed (up to the cutoff day, or all with --compact-all)
         raw_days = raw_day_files(spark, raw_base)
         if not raw_days:
             print("[lifetime] no raw files yet", flush=True)
             return 0
         target = args.through or (max(raw_days) + timedelta(days=1))  # exclusive cutoff
-        stale = sorted(d for d, n in raw_days.items() if d <= target and known.get(d) != n)
+        stale = sorted(d for d, n in raw_days.items() if (args.compact_all or d <= target) and known.get(d) != n)
         written = compact_days(spark, raw_base, events_base, stale)
         with psycopg.connect(s.psycopg_conninfo) as conn:
             for d in stale:
@@ -300,6 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cohort", default=s.cohort_uri, help="cohort CSV with repo_id, repo_name")
     ap.add_argument("--through", type=date.fromisoformat, help="only events before this UTC day (default: all data)")
     ap.add_argument("--demo-start", type=date.fromisoformat, help="precompute for a live start on this day (sets --through)")
+    ap.add_argument("--compact-all", action="store_true", help="also compact the days after the cutoff, so later runs only add events to the state")
     ap.add_argument("--dry-run", action="store_true", help="recompute from the raw files and print, write nothing")
     ap.add_argument("--follow", action="store_true", help="run forever, updating whenever a week finishes")
     ap.add_argument("--poll-seconds", type=int, default=10, help="with --follow: seconds between checks")

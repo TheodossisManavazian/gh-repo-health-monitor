@@ -58,7 +58,7 @@ kafka:
 replay:
   # the replay producer publishes one simulated hour of events, then waits until this many real seconds have passed.
   # 0 = as fast as possible
-  seconds_per_hour: 5.0
+  seconds_per_hour: 0.357142857  # 60 seconds per simulated week (`make live SECONDS_PER_WEEK=N` overrides)
   # where the producer reads the raw hourly files in --follow mode (the compose `producer` service)
   input_base: ${s3.raw_uri}
   # --follow: simulated time before this UTC date/time is published unpaced (catch-up), then paced. Empty = pace everything

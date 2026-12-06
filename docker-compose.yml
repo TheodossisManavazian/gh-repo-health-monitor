@@ -184,6 +184,7 @@ services:
       - --input-base=${REPLAY_INPUT_BASE:-file:///data/sample/raw/}
       - --cohort=${LIVE_COHORT:-file:///data/sample/repos.csv}
       - --events-base=${LIVE_EVENTS_BASE:-file:///events/}
+      - --poll-seconds=2
     environment:
       <<: *job-env
       SPARK_MASTER_URL: local[*]

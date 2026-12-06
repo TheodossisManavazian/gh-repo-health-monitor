@@ -35,15 +35,15 @@ def watch_for_new_data() -> None:
     seen = st.session_state.get("data_version")
     st.session_state["data_version"] = now
     if seen is not None and seen != now:
+        print(f"[dashboard] data changed, redrawing: {seen} -> {now}", flush=True)  # visible in `make logs`
         st.cache_data.clear()
         st.rerun()
 
 
-watch_for_new_data()  # also while empty, so the page fills in by itself
-
 if weeks_df.empty:
     st.title("Open-Source Project Health")
     st.info("No metrics yet.")
+    watch_for_new_data()  # also while empty, so the page fills in by itself
     st.stop()
 
 cov = data.coverage()
@@ -107,3 +107,4 @@ if nav.title != "Historical":
 
 
 nav.run()
+watch_for_new_data()  # last, so its 5-second reruns cannot move the content above it

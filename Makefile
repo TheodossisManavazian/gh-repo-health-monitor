@@ -58,12 +58,13 @@ PREP_ENV = $(if $(findstring s3a://,$(REPLAY_INPUT_BASE)$(LIVE_COHORT)$(LIVE_EVE
 # Everything before the demo's first Monday is loaded ahead of time, so the dashboard has data at once and the stream
 # only handles the weeks after it. Three steps, all in local Spark mode against the same inputs as the live services:
 #   1. batch job   -> repo_week_metrics, repo_response_metrics, events (Overview and Repository pages)
-#   2. lifetime job -> the Historical page tables and the shared Parquet events layer
+#   2. lifetime job -> the Historical page tables and the shared Parquet events layer (all raw days are compacted now,
+#                      so the weekly runs during the demo only add events to the state)
 #   3. replay seed -> tells the producer to resume at that Monday instead of the first raw file
 demo-prep: ## Load history before a demo. Usage: make demo-prep START=2023-10-23 (after live-reset, before `make live START=...`). Local sample data by default, S3 when REPLAY_INPUT_BASE etc. are s3a://
 	@test -n "$(START)" || { echo "Usage: make demo-prep START=YYYY-MM-DD"; exit 2; }
 	$(PREP_ENV) && $(PREP_RUN) $(SUBMIT) src/batch/job.py --demo-start $(START) --input-base=$(REPLAY_INPUT_BASE) --cohort=$(LIVE_COHORT)
-	$(PREP_ENV) && $(PREP_RUN) $(SUBMIT) src/batch/lifetime.py --demo-start $(START) --input-base=$(REPLAY_INPUT_BASE) --cohort=$(LIVE_COHORT) --events-base=$(LIVE_EVENTS_BASE)
+	$(PREP_ENV) && $(PREP_RUN) $(SUBMIT) src/batch/lifetime.py --demo-start $(START) --compact-all --input-base=$(REPLAY_INPUT_BASE) --cohort=$(LIVE_COHORT) --events-base=$(LIVE_EVENTS_BASE)
 	$(PREP_RUN) python3 -m src.replay.seed --start $(START)
 
 # Always-on simulated live feed. START is the simulated "today": everything before it loads at once, then time advances
