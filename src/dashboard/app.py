@@ -96,7 +96,17 @@ with tabs:
     a.page_link(historical_page, label="Historical", use_container_width=True)
     b.page_link(weekly_page, label="Weekly", use_container_width=True)
     h.page_link(repository_page, label="Repository", use_container_width=True)
-if nav.title != "Historical":
+on_repository = nav.title == "Repository"
+if on_repository:
+    mode_col, pick = st.columns([3, 2], vertical_alignment="center")
+    with mode_col:
+        st.segmented_control(
+            "View", ["Week", "Lifetime"], default="Week", key="repo_view", label_visibility="collapsed", width="stretch"
+        )
+    lifetime_view = st.session_state.get("repo_view") == "Lifetime"
+else:
+    lifetime_view = False
+if nav.title != "Historical" and not lifetime_view:
     with pick:
         week = st.selectbox(
             "Week", week_options, key="week", label_visibility="collapsed",

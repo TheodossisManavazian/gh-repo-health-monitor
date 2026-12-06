@@ -125,14 +125,27 @@ def repo_responses(repo_id: int) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=30)
-def repo_events(repo_id: int, limit: int = 300) -> pd.DataFrame:
-    """The actions behind the numbers, newest first."""
+def repo_event_types(repo_id: int) -> list[str]:
+    """Event types seen in the repo, without the "Event" suffix, for the filter."""
+    df = _query("select distinct event_type from events where repo_id = :id and action_at < :through order by 1", id=repo_id)
+    return [t.removesuffix("Event") for t in df["event_type"]]
+
+
+@st.cache_data(ttl=30)
+def repo_events(repo_id: int, event_types: tuple[str, ...] = (), actor: str = "", limit: int = 300) -> pd.DataFrame:
+    """The actions behind the numbers, newest first. Optional filters: event types (full names) and a contributor search."""
     return _query(
         """
         select action_at, event_type, actor_login, is_bot, item_type, item_number, repo_name
-        from events where repo_id = :id and action_at < :through order by action_at desc limit :limit
+        from events
+        where repo_id = :id and action_at < :through
+          and (cardinality(:types) = 0 or event_type = any(:types))
+          and (:actor = '' or actor_login ilike '%' || :actor || '%')
+        order by action_at desc limit :limit
         """,
         id=repo_id,
+        types=list(event_types),
+        actor=actor,
         limit=limit,
     )
 
@@ -224,10 +237,10 @@ def replay_state() -> dict | None:
     return None if df.empty else df.iloc[0].to_dict()
 
 
-def _snapshot(sql: str, columns: list[str]) -> pd.DataFrame:
+def _snapshot(sql: str, columns: list[str], **params) -> pd.DataFrame:
     """Read a lifetime table. Empty (not an error) before the lifetime job has created or filled it."""
     try:
-        return _query(sql)
+        return _query(sql, **params)
     except (SQLAlchemyError, pd.errors.DatabaseError):  # read_sql re-raises driver errors as its own type
         return pd.DataFrame(columns=columns)
 
@@ -262,4 +275,59 @@ def repo_lifetime() -> pd.DataFrame:
         order by l.actions desc, r.repo_name
         """,
         ["repo_name", "actions", "contributors", "top3_share", "active_weeks", "peak", "pr_median", "issue_median"],
+    )
+
+
+@st.cache_data(ttl=30)
+def repo_lifetime_row(repo_id: int) -> pd.Series | None:
+    """One repo's all-time row from the lifetime job, or None when it has no human activity (or no job run yet)."""
+    df = _snapshot(
+        """
+        select actions, contributors, top3_share::float8 as top3_share, active_weeks, peak,
+               pr_median::float8 as pr_median, issue_median::float8 as issue_median
+        from repo_lifetime where repo_id = :id
+        """,
+        ["actions", "contributors", "top3_share", "active_weeks", "peak", "pr_median", "issue_median"],
+        id=repo_id,
+    )
+    return None if df.empty else df.iloc[0]
+
+
+@st.cache_data(ttl=30)
+def repo_lifetime_weeks(repo_id: int) -> pd.DataFrame:
+    """One repo's weeks with human activity: actions, contributors, first-time contributors and running totals."""
+    columns = ["week_start", "actions", "contributors", "new_contributors"]
+    df = _snapshot(
+        """
+        with first_week as (
+            select actor_login, min(week_start) as first_week from lifetime_actor_weeks where repo_id = :id group by 1
+        ), per_week as (
+            select week_start, sum(actions)::bigint as actions, count(*) as contributors
+            from lifetime_actor_weeks where repo_id = :id group by 1
+        ), fresh as (
+            select first_week as week_start, count(*) as new_contributors from first_week group by 1
+        )
+        select w.week_start, w.actions, w.contributors, coalesce(f.new_contributors, 0) as new_contributors
+        from per_week w left join fresh f on f.week_start = w.week_start order by w.week_start
+        """,
+        columns,
+        id=repo_id,
+    )
+    df["week_start"] = pd.to_datetime(df["week_start"])
+    df["cumulative_actions"] = df["actions"].cumsum()
+    df["cumulative_contributors"] = df["new_contributors"].cumsum()
+    return df
+
+
+@st.cache_data(ttl=30)
+def repo_lifetime_actors(repo_id: int) -> pd.DataFrame:
+    """Every human who acted in the repo, most active first: all-time actions, active weeks and first and last week."""
+    return _snapshot(
+        """
+        select actor_login, sum(actions)::bigint as n, count(*) as weeks,
+               min(week_start) as first_week, max(week_start) as last_week
+        from lifetime_actor_weeks where repo_id = :id group by actor_login order by n desc, actor_login
+        """,
+        ["actor_login", "n", "weeks", "first_week", "last_week"],
+        id=repo_id,
     )

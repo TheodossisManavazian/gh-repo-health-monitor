@@ -416,3 +416,15 @@ def history_contributors_chart(history: pd.DataFrame, mode: str) -> go.Figure:
     fig = go.Figure(_area(centers, history["contributors"], hover, c))
     _style(fig, c, history["week_start"], height=300, ytitle="Contributors")
     return fig
+
+
+def cumulative_contributors_chart(df: pd.DataFrame, mode: str) -> go.Figure:
+    """Running count of distinct humans who have acted in one repo, one point per active week."""
+    c = PALETTE[mode]
+    centers = df["week_start"] + pd.Timedelta(days=3.5)
+    hover = [
+        f"Through week of {week_label(w)}<br><b>{int(t):,}</b> Contributors in Total<br>{int(n):,} First-Time This Week"
+        for w, t, n in zip(df["week_start"], df["cumulative_contributors"], df["new_contributors"], strict=True)
+    ]
+    fig = go.Figure(_area(centers, df["cumulative_contributors"], hover, c))
+    return _style(fig, c, df["week_start"], height=300, ytitle="Contributors")
