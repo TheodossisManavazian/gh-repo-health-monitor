@@ -164,6 +164,30 @@ services:
       - ./data:/data:ro
       - checkpoints:/checkpoints
 
+  # Lifetime aggregates for the Historical page. A light watcher: when the dashboard's set of finished weeks changes it
+  # starts one spark-submit of src/batch/lifetime.py over the raw files, which rewrites cohort_week_totals and repo_lifetime.
+  lifetime:
+    image: gh-health-spark
+    profiles: ["live"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - python3
+      - -m
+      - src.batch.lifetime
+      - --follow
+      - --input-base=${REPLAY_INPUT_BASE:-file:///data/sample/raw/}
+      - --cohort=${LIVE_COHORT:-file:///data/sample/repos.csv}
+    environment:
+      <<: *job-env
+      SPARK_MASTER_URL: local[*]
+    volumes:
+      - ./src:/app/src:ro
+      - ./config:/app/config:ro
+      - ./data:/data:ro
+
   dashboard:
     build:
       context: .

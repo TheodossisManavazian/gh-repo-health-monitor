@@ -21,6 +21,7 @@ GH Archive -> S3 raw files -> replay producer -> Kafka -> Spark Structured Strea
 - **Batch:** a Spark job reads `raw/`, computes the three indicators, and upserts them into Postgres. It loads history and serves as the reference for the streaming path.
 - **Replay and Kafka:** a producer publishes the hourly files to a Kafka topic in event-time order, one simulated hour per configurable interval. Messages are keyed by repository ID so each repository's events stay ordered.
 - **Streaming:** a Spark consumer reads the topic, computes the metrics, and upserts Postgres. A checkpoint stores the Kafka offsets, so a restart resumes where it stopped. Weeks become `final` once the watermark passes their end.
+- **Lifetime:** a Spark batch job recomputes the cohort-wide aggregates behind the Historical page (`cohort_week_totals`, `repo_lifetime`) from the raw files each time a week finishes. It reuses the batch metric code, so the dashboard only reads small tables.
 - **Dashboard:** Streamlit reads Postgres and refreshes itself when the pipeline writes new data.
 
 Everything runs in Docker on one machine. Only the S3 bucket lives on AWS. Event fields, tables, and metric rules are in [docs/data_model.md](docs/data_model.md).
@@ -54,7 +55,7 @@ All published ports bind to `127.0.0.1` only. Postgres and Kafka are not publish
 
 ## Running the Live Demo
 
-`make live` runs the producer and the Spark consumer as background services, so the backend keeps advancing without a terminal. Everything before `START` loads at once, then simulated time advances at `replay.seconds_per_hour`. The dashboard shows finished weeks only and redraws once each time a week completes, so a client who comes back later finds more weeks in the dropdown and a grown **Historical** page (cohort totals, cumulative actions, per-repository lifetime table), with the week-by-week breakdown on a separate **Weekly** tab. The header shows how far the data goes. Once the producer has published everything and been idle for 30 seconds, the dashboard shows all the data, including the last partial week.
+`make live` runs the producer, the Spark consumer and the lifetime watcher as background services, so the backend keeps advancing without a terminal. Everything before `START` loads at once, then simulated time advances at `replay.seconds_per_hour`. The dashboard shows finished weeks only and redraws once each time a week completes, so a client who comes back later finds more weeks in the dropdown and a grown **Historical** page (cohort totals, cumulative actions, per-repository lifetime table), with the week-by-week breakdown on a separate **Weekly** tab. The header shows how far the data goes. Once the producer has published everything and been idle for 30 seconds, the dashboard shows all the data, including the last partial week.
 
 ```bash
 make live START=2023-10-23   # start (or resume where it stopped)
@@ -99,6 +100,7 @@ Run `make help` for the full list.
 | `make reset-db` | Delete the database volume. `db/init.sql` runs again on the next `make up` |
 | `make ingest ARGS="--start 2023-11-01 --end 2023-11-01"` | Download GH Archive hours, keep only the cohort repos, upload to `s3://<bucket>/raw/` with a manifest. Resumable. About 5 minutes per day with 4 workers (`--workers N`) |
 | `make batch ARGS="--start 2023-11-01 --end 2023-11-01"` | Spark batch job: read `raw/`, compute the three indicators, upsert into Postgres. Add `--dry-run` to print without writing. Safe to rerun |
+| `make lifetime ARGS="--through 2023-11-06"` | Recompute the Historical page tables from `raw/` once (omit `--through` for all data, `--dry-run` to skip writing). `make live` does this by itself whenever a week finishes |
 | `make live START=2023-10-23` | Start the always-on producer and consumer (resumes where it stopped). Add `SECONDS_PER_WEEK=20` to change the pace |
 | `make live-down` / `make live-logs` | Stop (progress kept) / follow the producer and consumer logs |
 | `make live-reset` | Start the live feed over: clears Kafka, the checkpoint, the replay position and all metrics |

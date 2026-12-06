@@ -27,6 +27,20 @@ except SQLAlchemyError as exc:
     st.error(f"Cannot reach the database: {exc}")
     st.stop()
 
+
+@st.fragment(run_every="5s")
+def watch_for_new_data() -> None:
+    """Polls a tiny uncached query. When the pipeline has written something new, drop the cache and rerun the page."""
+    now = data.version()
+    seen = st.session_state.get("data_version")
+    st.session_state["data_version"] = now
+    if seen is not None and seen != now:
+        st.cache_data.clear()
+        st.rerun()
+
+
+watch_for_new_data()  # also while empty, so the page fills in by itself
+
 if weeks_df.empty:
     st.title("Open-Source Project Health")
     st.info("No metrics yet.")
@@ -92,16 +106,4 @@ if nav.title != "Historical":
     st.query_params["week"] = week.isoformat()
 
 
-@st.fragment(run_every="5s")
-def watch_for_new_data() -> None:
-    """Polls a tiny uncached query. When the pipeline has written something new, drop the cache and rerun the page."""
-    now = data.version()
-    seen = st.session_state.get("data_version")
-    st.session_state["data_version"] = now
-    if seen is not None and seen != now:
-        st.cache_data.clear()
-        st.rerun()
-
-
-watch_for_new_data()
 nav.run()

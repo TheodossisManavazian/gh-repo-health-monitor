@@ -10,7 +10,10 @@ import pytest
 from pyspark.sql import SparkSession
 
 from src.batch.metrics import (
+    cohort_totals,
+    cohort_week_totals,
     monday_of,
+    repo_lifetime,
     response_metrics,
     weekly_activity,
     weeks_between,
@@ -169,3 +172,32 @@ def test_is_bot_rules(spark):
     )
     got = {r.login: r.flag for r in df.select("login", is_bot("login").alias("flag")).collect()}
     assert got == {"dependabot[bot]": True, "K8S-CI-ROBOT": True, "alice": False, "mrbbot": False, None: False}
+
+
+def test_cohort_week_totals_and_totals(spark, parsed):
+    got = rows(cohort_week_totals(parsed), "week_start")
+    assert (got[(WEEK1,)]["actions"], got[(WEEK1,)]["contributors"], got[(WEEK1,)]["active_repos"]) == (6, 5, 1)
+    assert (got[(WEEK2,)]["actions"], got[(WEEK2,)]["contributors"], got[(WEEK2,)]["active_repos"]) == (2, 2, 1)
+    total = cohort_totals(parsed).first()  # alice, bob, carol, dave, frank, erin, gina; the bot is not counted
+    assert (total["actions"], total["contributors"], total["repos"]) == (8, 7, 1)
+
+
+def test_repo_lifetime(spark, parsed):
+    got = rows(repo_lifetime(parsed), "repo_id")
+    assert list(got) == [(1,)]  # repo 2 has no activity, so no row
+    r = got[(1,)]
+    assert (r["actions"], r["contributors"], r["active_weeks"], r["peak"]) == (8, 7, 2, 5)
+    assert r["top3_share"] == pytest.approx(4 / 8)  # dave 2 + two accounts with 1
+    assert r["pr_median"] == pytest.approx((2 * 3600 + 8 * 86400) / 2)  # same PR answers as the weekly metrics
+    assert r["issue_median"] is None  # both issues are unanswered
+
+
+def test_lifetime_through_leaves_out_later_events(spark, parsed):
+    # cutoff at the start of week 2: erin's issue and gina's reply (Nov 8) do not exist yet
+    through = WEEK2
+    r = rows(repo_lifetime(parsed, through), "repo_id")[(1,)]
+    assert (r["actions"], r["contributors"], r["active_weeks"], r["peak"]) == (6, 5, 1, 5)
+    assert r["top3_share"] == pytest.approx(4 / 6)
+    assert r["pr_median"] == pytest.approx(2 * 3600)  # PR #4 has no response before the cutoff
+    assert list(rows(cohort_week_totals(parsed, through), "week_start")) == [(WEEK1,)]
+    assert cohort_totals(parsed, through).first()["contributors"] == 5

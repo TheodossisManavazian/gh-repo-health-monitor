@@ -13,7 +13,7 @@ RUN := $(COMPOSE) run --rm spark-app
 SUBMIT := /opt/spark/bin/spark-submit
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs ps psql reset-db ingest batch live live-down live-logs live-reset compare test lint
+.PHONY: help up down logs ps psql reset-db ingest batch lifetime live live-down live-logs live-reset compare test lint
 
 help: ## Show this list
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
@@ -43,24 +43,27 @@ ingest: ## Download GH Archive hours, keep cohort repos, upload to S3 raw/. Usag
 batch: ## Run the Spark batch job over raw/ and write Postgres. Usage: make batch ARGS="--start 2023-11-01 --end 2023-11-01" (add --dry-run to skip writing)
 	$(AWS_ENV) && $(RUN) $(SUBMIT) src/batch/job.py $(ARGS)
 
+lifetime: ## Recompute the Historical page tables from raw/ once. Usage: make lifetime ARGS="--through 2023-11-06" (omit for all data; --dry-run to skip writing)
+	$(AWS_ENV) && $(RUN) $(SUBMIT) src/batch/lifetime.py $(ARGS)
+
 # Always-on simulated live feed. START is the simulated "today": everything before it loads at once, then time advances
 # at replay.seconds_per_hour. Reads data/sample by default. For S3: REPLAY_INPUT_BASE=s3a://.../raw/ LIVE_COHORT=s3a://.../repos.csv
 live: ## Start the always-on producer + consumer. Usage: make live START=2023-10-23 [SECONDS_PER_WEEK=20] (resumes where it stopped; SECONDS_PER_HOUR also works)
-	REPLAY_ANCHOR='$(START)' REPLAY_SECONDS_PER_HOUR='$(if $(SECONDS_PER_WEEK),$(shell awk 'BEGIN{print $(SECONDS_PER_WEEK)/168}'),$(SECONDS_PER_HOUR))' $(COMPOSE) --profile live up -d --no-deps producer consumer
+	REPLAY_ANCHOR='$(START)' REPLAY_SECONDS_PER_HOUR='$(if $(SECONDS_PER_WEEK),$(shell awk 'BEGIN{print $(SECONDS_PER_WEEK)/168}'),$(SECONDS_PER_HOUR))' $(COMPOSE) --profile live up -d --no-deps producer consumer lifetime
 	@echo "Producer and consumer running. Follow with: make live-logs   Dashboard: http://localhost:8501"
 
 live-down: ## Stop the always-on producer + consumer (progress is kept; `make live` resumes)
-	$(COMPOSE) --profile live stop producer consumer
+	$(COMPOSE) --profile live stop producer consumer lifetime
 
 live-logs: ## Follow the producer and consumer logs
-	$(COMPOSE) --profile live logs -f --tail=50 producer consumer
+	$(COMPOSE) --profile live logs -f --tail=50 producer consumer lifetime
 
 live-reset: live-down ## Start the live feed over: stop it, clear Kafka, the checkpoint, the replay position and all metrics in Postgres
 	-$(COMPOSE) exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --delete --topic gh-events
 	$(COMPOSE) run --rm --no-deps spark-app rm -rf /checkpoints/kafka
 	$(COMPOSE) exec -T postgres psql -U ghhealth ghhealth -v ON_ERROR_STOP=1 \
 		-c "truncate events, repo_week_metrics, repo_response_metrics;" \
-		-c "drop table if exists replay_state;"
+		-c "drop table if exists replay_state, cohort_week_totals, repo_lifetime, lifetime_meta;"
 
 compare: ## Check streaming results in Postgres against the batch answer key (S3 raw/). Usage: make compare ARGS="--start 2023-11-01 --end 2023-11-30"
 	$(AWS_ENV) && $(RUN) $(SUBMIT) src/compare/run.py $(ARGS)

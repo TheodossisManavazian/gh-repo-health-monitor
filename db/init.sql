@@ -60,6 +60,33 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_repo_action_at_idx ON events (repo_id, action_at);
 CREATE INDEX IF NOT EXISTS events_item_idx ON events (repo_id, item_number);
 
+-- Lifetime aggregates behind the Historical page. Written by src/batch/lifetime.py (a full snapshot up to
+-- lifetime_meta.through, replaced each time a week finishes), only read by the dashboard.
+CREATE TABLE IF NOT EXISTS cohort_week_totals (
+    week_start    DATE   PRIMARY KEY,
+    actions       BIGINT NOT NULL,
+    contributors  BIGINT NOT NULL,
+    active_repos  BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS repo_lifetime (
+    repo_id       BIGINT PRIMARY KEY REFERENCES repos (repo_id),
+    actions       INTEGER NOT NULL,
+    contributors  INTEGER NOT NULL,
+    top3_share    NUMERIC,
+    active_weeks  INTEGER NOT NULL,
+    peak          INTEGER NOT NULL,
+    pr_median     NUMERIC,
+    issue_median  NUMERIC
+);
+CREATE TABLE IF NOT EXISTS lifetime_meta (
+    id            INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    through       DATE        NOT NULL,
+    computed_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actions       BIGINT      NOT NULL,
+    contributors  BIGINT      NOT NULL,
+    repos         BIGINT      NOT NULL
+);
+
 -- One row per expected GH Archive hour (from the ingest manifest). Drives data-quality labels.
 CREATE TABLE IF NOT EXISTS coverage_hours (
     hour_utc        TIMESTAMPTZ PRIMARY KEY,

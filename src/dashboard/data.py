@@ -1,6 +1,6 @@
 """Read-only queries for the dashboard. Everything comes from Postgres."""
 
-from datetime import date, timedelta
+from datetime import date
 
 import pandas as pd
 import streamlit as st
@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.common.settings import load_settings
+from src.common.through import NO_LIMIT, finished_through
 
 
 @st.cache_resource
@@ -15,28 +16,13 @@ def _engine():
     return create_engine(load_settings().sqlalchemy_url, pool_pre_ping=True)
 
 
-NO_LIMIT = date(9999, 12, 31)
-NOTHING_YET = date(1970, 1, 1)
-
-
 def _through_uncached() -> date:
-    """With the always-on replay running, the dashboard shows finished weeks only: this is the end (exclusive) of the
-    newest week whose metrics are all final, and everything later is hidden. Without a replay there is no limit."""
-    with _engine().connect() as conn:
-        try:
-            state = conn.execute(
-                text("select status, updated_at < now() - interval '30 seconds' from replay_state where id = 1")
-            ).first()
-        except SQLAlchemyError:
-            return NO_LIMIT
-        if state is None:
-            return NO_LIMIT
-        if state[0] == "caught_up" and state[1]:
-            return NO_LIMIT  # nothing more is coming, so the last (unfinalizable) week is as complete as it gets
-        newest = conn.execute(
-            text("select max(week_start) from (select week_start from repo_week_metrics group by 1 having bool_and(status = 'final')) t")
-        ).scalar()
-    return NOTHING_YET if newest is None else newest + timedelta(days=7)
+    """End (exclusive) of the newest finished week, see src.common.through."""
+    raw = _engine().raw_connection()
+    try:
+        return finished_through(raw)
+    finally:
+        raw.close()
 
 
 @st.cache_data(ttl=5)
@@ -53,12 +39,15 @@ def _query(sql: str, **params) -> pd.DataFrame:
 
 def version() -> tuple:
     """Cheap "did the page content change?" marker. Not cached: the live refresh polls it every few seconds.
-    With the replay running it changes once per finished week, otherwise whenever the pipeline writes."""
+    With the replay running it changes once per finished week (and again when the lifetime job has written its tables),
+    otherwise whenever the pipeline writes."""
     through = _through_uncached()
+    stamp = _snapshot("select computed_at from lifetime_meta", ["computed_at"])
+    stamp = str(stamp["computed_at"].iloc[0]) if not stamp.empty else ""  # the Historical page changes when this does
     if through != NO_LIMIT:
-        return (str(through),)
+        return (str(through), stamp)
     row = _query("select max(updated_at) as last_write, count(*) as n from repo_week_metrics").iloc[0]
-    return (str(row["last_write"]), int(row["n"]))
+    return (str(row["last_write"]), int(row["n"]), stamp)
 
 
 @st.cache_data(ttl=30)
@@ -235,17 +224,20 @@ def replay_state() -> dict | None:
     return None if df.empty else df.iloc[0].to_dict()
 
 
+def _snapshot(sql: str, columns: list[str]) -> pd.DataFrame:
+    """Read a lifetime table. Empty (not an error) before the lifetime job has created or filled it."""
+    try:
+        return _query(sql)
+    except SQLAlchemyError:
+        return pd.DataFrame(columns=columns)
+
+
 @st.cache_data(ttl=30)
 def cohort_history() -> pd.DataFrame:
-    """Every week across the whole cohort: human actions, unique contributors and active repos, with running totals."""
-    df = _query(
-        """
-        select (date_trunc('week', action_at at time zone 'UTC'))::date as week_start,
-               count(*) as actions,
-               count(distinct actor_login) as contributors,
-               count(distinct repo_id) as active_repos
-        from events where not is_bot and action_at < :through group by 1 order by 1
-        """
+    """Every finished week across the whole cohort: human actions, unique contributors and active repos, with running totals."""
+    df = _snapshot(
+        "select week_start, actions, contributors, active_repos from cohort_week_totals order by week_start",
+        ["week_start", "actions", "contributors", "active_repos"],
     )
     df["week_start"] = pd.to_datetime(df["week_start"])
     df["cumulative_actions"] = df["actions"].cumsum()
@@ -255,53 +247,19 @@ def cohort_history() -> pd.DataFrame:
 @st.cache_data(ttl=30)
 def lifetime_totals() -> dict:
     """Cohort-wide totals over everything stored so far."""
-    row = _query(
-        """
-        select count(*) as actions, count(distinct actor_login) as contributors, count(distinct repo_id) as repos
-        from events where not is_bot and action_at < :through
-        """
-    ).iloc[0]
-    return row.to_dict()
+    df = _snapshot("select actions, contributors, repos from lifetime_meta", ["actions", "contributors", "repos"])
+    return df.iloc[0].to_dict() if not df.empty else {"actions": 0, "contributors": 0, "repos": 0}
 
 
 @st.cache_data(ttl=30)
 def repo_lifetime() -> pd.DataFrame:
-    """One row per repo over all stored weeks. Contributors and top-3 share come from the human events (a person active
-    in several weeks counts once), response times use the same first-human-response rule as the repo page."""
-    return _query(
+    """One row per repo over all stored weeks (computed by the lifetime job)."""
+    return _snapshot(
         """
-        with human as (
-            select repo_id, actor_login, count(*) as n from events where not is_bot and action_at < :through group by 1, 2
-        ), ranked as (
-            select *, row_number() over (partition by repo_id order by n desc, actor_login) as rk from human
-        ), life as (
-            select repo_id, sum(n) as actions, count(*) as contributors, sum(n) filter (where rk <= 3) as top3
-            from ranked group by repo_id
-        ), weeks as (
-            select repo_id, count(*) filter (where total_actions > 0) as active_weeks, max(active_contributors) as peak
-            from repo_week_metrics where week_start < :through group by repo_id
-        ), opened as (
-            select repo_id, item_type, item_number, min(action_at) as opened_at, max(item_author_login) as author
-            from events where event_type in ('PullRequestEvent', 'IssuesEvent') and action_at < :through group by 1, 2, 3
-        ), first_reply as (
-            select o.repo_id, o.item_type, extract(epoch from min(e.action_at) - o.opened_at) as seconds
-            from opened o
-            join events e on e.repo_id = o.repo_id and e.item_type = o.item_type and e.item_number = o.item_number
-             and e.event_type in ('IssueCommentEvent', 'PullRequestReviewEvent', 'PullRequestReviewCommentEvent')
-             and not e.is_bot and lower(e.actor_login) <> lower(o.author) and e.action_at >= o.opened_at
-             and e.action_at < :through
-            group by o.repo_id, o.item_type, o.item_number, o.opened_at
-        ), medians as (
-            select repo_id,
-                   percentile_cont(0.5) within group (order by seconds) filter (where item_type = 'pr') as pr_median,
-                   percentile_cont(0.5) within group (order by seconds) filter (where item_type = 'issue') as issue_median
-            from first_reply group by repo_id
-        )
-        select r.repo_name, life.actions, life.contributors, life.top3::float / life.actions as top3_share,
-               weeks.active_weeks, weeks.peak, medians.pr_median, medians.issue_median
-        from life join repos r on r.repo_id = life.repo_id
-        left join weeks on weeks.repo_id = life.repo_id
-        left join medians on medians.repo_id = life.repo_id
-        order by life.actions desc, r.repo_name
-        """
+        select r.repo_name, l.actions, l.contributors, l.top3_share::float8 as top3_share, l.active_weeks, l.peak,
+               l.pr_median::float8 as pr_median, l.issue_median::float8 as issue_median
+        from repo_lifetime l join repos r on r.repo_id = l.repo_id
+        order by l.actions desc, r.repo_name
+        """,
+        ["repo_name", "actions", "contributors", "top3_share", "active_weeks", "peak", "pr_median", "issue_median"],
     )

@@ -31,6 +31,7 @@ Label low-volume or low-coverage results. Withhold automated review flags when e
 ```
 GH Archive -> S3 raw/ -> replay producer -> Kafka -> Spark Structured Streaming -> PostgreSQL -> Streamlit
                     '-> Spark batch job (history + answer key) -> PostgreSQL
+                    '-> Spark lifetime job (Historical page aggregates, once per finished week) -> PostgreSQL
                     '-> Parquet commits table on S3 (drill-down, not built yet)
 ```
 
@@ -130,9 +131,9 @@ gh-repo-health-monitor/
   docs/data_model.md         <- schema, event fields, aggregation rules (the data dictionary)
   data/sample/               <- generated sample data (raw hourly files + repos.csv)
   src/
-    common/                  <- settings.py, spark.py, events.py (raw JSON -> flat events, shared), pg.py (idempotent upserts), bots.txt
+    common/                  <- through.py (finished-weeks rule), settings.py, spark.py, events.py (raw JSON -> flat events, shared), pg.py (idempotent upserts), bots.txt
     ingest/                  <- gharchive.py (pure helpers) + run.py (download, filter to cohort, upload to S3 raw/, manifest)
-    batch/                   <- job.py + metrics.py (the 3 indicators). Reference for checking streaming
+    batch/                   <- job.py + metrics.py (the 3 indicators, reference for checking streaming), lifetime.py (Historical page aggregates)
     replay/                  <- producer.py (raw hourly files -> Kafka, event-time order, keyed by repo ID)
     streaming/               <- job.py (entry point, sinks, --source files|kafka), processors.py (stateful processors), logic.py (pure metric math)
     compare/                 <- run.py + diff.py (streaming vs. batch answer key)
@@ -235,7 +236,7 @@ Scale caveat: several containers on one laptop show distributed execution, not c
 | Where It Runs | **Docker Compose on a laptop.** Only S3 is on AWS. Postgres is a local container |
 | Orchestration | Plain scripts + Makefile |
 | Parquet Usage | Commits table only. Streaming and batch both read raw JSON. Supporting events live in the Postgres `events` table |
-| Spark Jobs | One streaming app does clean + metrics, plus a separate batch job that is the reference for correctness. Ingest is plain Python, not Spark |
+| Spark Jobs | One streaming app does clean + metrics, plus a separate batch job that is the reference for correctness, plus the lifetime job (`src/batch/lifetime.py`) for cohort-wide aggregates that need unbounded state (lifetime distinct contributors, all-time top-3 share, lifetime medians). It reuses `src/batch/metrics.py`, runs when the set of finished weeks changes (`src/common/through.py`, the same rule the dashboard uses), and replaces `cohort_week_totals`, `repo_lifetime` and `lifetime_meta`. The dashboard never aggregates events. Ingest is plain Python, not Spark |
 | Network Exposure | `127.0.0.1` only. Postgres, Kafka and Spark master port 7077 are not published |
 | Week Start | Monday, via an explicit `startTime` offset in Spark windows |
 | Multi-Host Benchmark | **Open.** Which machines or cloud hosts are available |
