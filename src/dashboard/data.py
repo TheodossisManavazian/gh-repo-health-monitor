@@ -125,25 +125,36 @@ def repo_responses(repo_id: int) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=30)
-def repo_event_types(repo_id: int) -> list[str]:
-    """Event types seen in the repo, without the "Event" suffix, for the filter."""
-    df = _query("select distinct event_type from events where repo_id = :id and action_at < :through order by 1", id=repo_id)
+def repo_event_types(repo_id: int, week) -> list[str]:
+    """Event types seen in the repo in one UTC week, without the "Event" suffix, for the filter."""
+    df = _query(
+        """
+        select distinct event_type from events
+        where repo_id = :id and action_at < :through
+          and (action_at at time zone 'UTC')::date >= :week and (action_at at time zone 'UTC')::date < :week + 7
+        order by 1
+        """,
+        id=repo_id,
+        week=week,
+    )
     return [t.removesuffix("Event") for t in df["event_type"]]
 
 
 @st.cache_data(ttl=30)
-def repo_events(repo_id: int, event_types: tuple[str, ...] = (), actor: str = "", limit: int = 300) -> pd.DataFrame:
-    """The actions behind the numbers, newest first. Optional filters: event types (full names) and a contributor search."""
+def repo_events(repo_id: int, week, event_types: tuple[str, ...] = (), actor: str = "", limit: int = 300) -> pd.DataFrame:
+    """The actions behind one UTC week's numbers, newest first. Optional filters: event types (full names) and a contributor search."""
     return _query(
         """
         select action_at, event_type, actor_login, is_bot, item_type, item_number, repo_name
         from events
         where repo_id = :id and action_at < :through
+          and (action_at at time zone 'UTC')::date >= :week and (action_at at time zone 'UTC')::date < :week + 7
           and (cardinality(cast(:types as text[])) = 0 or event_type = any(cast(:types as text[])))
           and (cast(:actor as text) = '' or actor_login ilike '%' || cast(:actor as text) || '%')
         order by action_at desc limit :limit
         """,
         id=repo_id,
+        week=week,
         types=list(event_types),
         actor=actor,
         limit=limit,
@@ -165,17 +176,40 @@ def cohort_matrix() -> pd.DataFrame:
 
 
 @st.cache_data(ttl=30)
-def repo_hour_counts(repo_id: int) -> pd.DataFrame:
-    """Human actions by ISO weekday (1 = Monday) and UTC hour, over all stored weeks."""
+def repo_hour_counts(repo_id: int, week) -> pd.DataFrame:
+    """Human actions by ISO weekday (1 = Monday) and UTC hour, in one UTC week."""
     return _query(
         """
         select extract(isodow from action_at at time zone 'UTC')::int as dow,
                extract(hour from action_at at time zone 'UTC')::int as hr,
                count(*) as n
-        from events where repo_id = :id and not is_bot and action_at < :through group by 1, 2
+        from events
+        where repo_id = :id and not is_bot and action_at < :through
+          and (action_at at time zone 'UTC')::date >= :week and (action_at at time zone 'UTC')::date < :week + 7
+        group by 1, 2
         """,
         id=repo_id,
+        week=week,
     )
+
+
+@st.cache_data(ttl=30)
+def repo_days(repo_id: int, week) -> pd.DataFrame:
+    """Human actions and distinct contributors for each of the 7 UTC days of one week (zeros for quiet days)."""
+    df = _query(
+        """
+        select d::date as day, count(e.action_at) as actions, count(distinct e.actor_login) as contributors
+        from generate_series(cast(:week as date), cast(:week as date) + 6, interval '1 day') d
+        left join events e
+          on e.repo_id = :id and not e.is_bot and e.actor_login is not null and e.action_at < :through
+         and (e.action_at at time zone 'UTC')::date = d::date
+        group by 1 order by 1
+        """,
+        id=repo_id,
+        week=week,
+    )
+    df["day"] = pd.to_datetime(df["day"])
+    return df
 
 
 @st.cache_data(ttl=30)

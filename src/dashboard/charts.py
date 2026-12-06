@@ -6,7 +6,7 @@ against their own surface). One axis per chart, thin marks, hairline grid, legen
 import pandas as pd
 import plotly.graph_objects as go
 
-from src.dashboard.format import fmt_pct, week_label
+from src.dashboard.format import fmt_pct, ordinal, week_label, week_range_label
 
 # categorical slots 1 and 2 (validated adjacent pair, both modes), neutral gray for "not yet eligible"
 PALETTE = {
@@ -21,6 +21,7 @@ PALETTE = {
         "grid": "#2c2c2a", "axis": "#383835",
     },
 }
+MAX_WEEK_LABELS = 6  # a half-width card fits about this many "Oct 30–Nov 5" labels side by side
 BAR_DAYS = 3.5  # a bar is about half a week wide, so it stays thin whatever the number of weeks
 
 
@@ -32,8 +33,22 @@ def _x_range(weeks: pd.Series) -> list[pd.Timestamp]:
     return [lo, hi]
 
 
+def _week_ticks(weeks: pd.Series) -> dict:
+    """One tick per week, centered under its bar or marker and labeled with the week's Monday to Sunday. With more weeks
+    than fit, every nth week is labeled, counted back from the newest so the latest week always has its label."""
+    starts = sorted(pd.to_datetime(weeks).unique())
+    step = -(-len(starts) // MAX_WEEK_LABELS)
+    shown = starts[::-1][::step][::-1]
+    return dict(
+        tickmode="array",
+        tickvals=[(pd.Timestamp(w) + pd.Timedelta(days=3.5)).isoformat() for w in shown],
+        ticktext=[week_range_label(pd.Timestamp(w)) for w in shown],
+        tickangle=-45,  # slants up to the right, ending at its tick
+    )
+
+
 def _style(
-    fig: go.Figure, c: dict, weeks: pd.Series, height: int = 260, yfmt: str | None = None, ytitle: str | None = None
+    fig: go.Figure, c: dict, weeks: pd.Series, height: int = 260, yfmt: str | None = None, ytitle: str | None = None,
 ) -> go.Figure:
     fig.update_layout(
         height=height,
@@ -45,9 +60,7 @@ def _style(
         showlegend=False,
         bargap=0,
         xaxis=dict(
-            type="date", range=[x.isoformat() for x in _x_range(weeks)], tickformat="%b %-d", tick0=weeks.min().isoformat(),
-            dtick=7 * 86400000 * (
-                1 if weeks.nunique() <= 10 else 4),
+            type="date", range=[x.isoformat() for x in _x_range(weeks)], **_week_ticks(weeks),
             showgrid=False, linecolor=c["axis"], ticks="outside", tickcolor=c["axis"], tickfont=dict(color=c["muted"]),
             automargin=True,
         ),
@@ -157,7 +170,7 @@ def response_status_chart(df: pd.DataFrame, mode: str) -> go.Figure:
     for col, label, color in parts:
         fig.add_trace(
             go.Bar(
-                x=centers, y=df[col], name=label, width=BAR_DAYS * 86400000,
+                x=centers, y=df[col], name=label, width=7 * 86400000,  # Monday to Monday, between the ticks
                 marker=dict(color=color, cornerradius=2, line=dict(color=c["surface"], width=2)),
                 hovertemplate=f"Week of %{{customdata}}<br><b>%{{y}}</b> {label}<extra></extra>",
                 customdata=[week_label(w) for w in df["week_start"]],
@@ -429,3 +442,45 @@ def cumulative_contributors_chart(df: pd.DataFrame, mode: str) -> go.Figure:
     ]
     fig = go.Figure(_area(centers, df["cumulative_contributors"], hover, c))
     return _style(fig, c, df["week_start"], height=300, ytitle="Contributors")
+
+
+def day_chart(days: pd.DataFrame, column: str, label: str, mode: str) -> go.Figure:
+    """One bar per UTC day of the selected week (Monday to Sunday). `column` is actions or contributors."""
+    c = PALETTE[mode]
+    hover = [
+        f"{d:%A}, {week_label(d)}<br><b>{int(v):,}</b> {label}" for d, v in zip(days["day"], days[column], strict=True)
+    ]
+    fig = go.Figure(
+        go.Bar(
+            x=[f"{d:%a} {ordinal(d.day)}" for d in days["day"]], y=days[column], customdata=hover,
+            hovertemplate="%{customdata}<extra></extra>", marker=dict(color=c["blue"], cornerradius=2),
+        )
+    )
+    _plain_layout(fig, c, 260, None, label)
+    fig.update_xaxes(type="category", showgrid=False, linecolor=c["axis"])
+    fig.update_yaxes(rangemode="tozero")
+    return fig
+
+
+RESPONSE_BUCKETS = [
+    (0, 1, "Under 1 Hour"), (1, 4, "1–4 Hours"), (4, 24, "4–24 Hours"),
+    (24, 72, "1–3 Days"), (72, 168, "3–7 Days"), (168, float("inf"), "7+ Days"),
+]
+
+
+def response_buckets_chart(seconds: pd.Series, mode: str) -> go.Figure:
+    """How long the answered items of one week waited for their first human response, in time buckets."""
+    c = PALETTE[mode]
+    hours = seconds / 3600
+    counts = [int(((hours >= lo) & (hours < hi)).sum()) for lo, hi, _ in RESPONSE_BUCKETS]
+    labels = [label for _, _, label in RESPONSE_BUCKETS]
+    fig = go.Figure(
+        go.Bar(
+            x=labels, y=counts, marker=dict(color=c["blue"], cornerradius=2),
+            hovertemplate="%{x}<br><b>%{y}</b> Items<extra></extra>",
+        )
+    )
+    _plain_layout(fig, c, 260, None, "Items")
+    fig.update_xaxes(type="category", showgrid=False, linecolor=c["axis"])
+    fig.update_yaxes(rangemode="tozero")
+    return fig

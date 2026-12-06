@@ -103,40 +103,44 @@ k3.metric("Top-3 Share", fmt_pct(row["top3_share"]))
 k4.metric("PR Response", fmt_duration(pr["median_response_seconds"].iloc[0]) if len(pr) else "n/a")
 k5.metric("Issue Response", fmt_duration(issue["median_response_seconds"].iloc[0]) if len(issue) else "n/a")
 
-section("Who Is Taking Part")
-a, b = st.columns(2)
-with a:
-    card("Active Contributors per Week", charts.contributors_chart(wk, mode))
-with b:
-    card("Share of Actions by the Top 3 Contributors", charts.share_chart(wk, mode))
+section("Day by Day")
+days = data.repo_days(repo_id, week)
+g, h = st.columns(2)
+with g:
+    card("Human Actions per Day", charts.day_chart(days, "actions", "Actions", mode))
+with h:
+    card("Active Contributors per Day", charts.day_chart(days, "contributors", "Contributors", mode))
 
 section("How Quickly People Respond")
 kind = st.segmented_control("Items", ["Pull Requests", "Issues"], default="Pull Requests", label_visibility="collapsed") or "Pull Requests"
-sub = resp[resp["item_type"] == ("pr" if kind == "Pull Requests" else "issue")]
-if sub.empty:
-    st.info(f"No {kind.lower()} opened.")
+item_type = "pr" if kind == "Pull Requests" else "issue"
+this = pr if item_type == "pr" else issue
+if this.empty:
+    st.info(f"No {kind} Opened")
 else:
-    c, d = st.columns(2)
-    with c:
-        card("What Happened to Items Opened Each Week", charts.response_status_chart(sub, mode))
-    with d:
-        times = data.repo_response_times(repo_id)
-        times = times[times["item_type"] == ("pr" if kind == "Pull Requests" else "issue")]
-        card("Median Time to First Human Response", charts.response_box_chart(times, mode))
+    this = this.iloc[0]
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Opened", int(this["items_opened"]))
+    m2.metric("Answered", int(this["answered"]))
+    m3.metric("Unanswered (7+ Days)", int(this["unanswered"]))
+    m4.metric("Not Yet 7 Days Old", int(this["not_yet_eligible"]))
+    times = data.repo_response_times(repo_id)
+    times = times[(times["item_type"] == item_type) & (times["week_start"].dt.date == week)]
+    card("Time to First Human Response", charts.response_buckets_chart(times["seconds"], mode))
 
 section("Activity Patterns")
 e, f = st.columns(2)
 with e:
-    card("When Activity Happens", charts.hour_heatmap(data.repo_hour_counts(repo_id), mode))
+    card("When Activity Happens", charts.hour_heatmap(data.repo_hour_counts(repo_id, week), mode))
 with f:
     card("Cumulative Share by Contributor Rank", charts.contribution_curve(data.repo_actor_counts(repo_id, week), mode))
 
 section("Recent Activity")
-types = data.repo_event_types(repo_id)
+types = data.repo_event_types(repo_id, week)
 f1, f2 = st.columns(2)
 picked = f1.multiselect("Event Type", types, key="event_types", placeholder="All Event Types", label_visibility="collapsed")
 who = f2.text_input("Contributor", key="event_actor", placeholder="Search Contributor", label_visibility="collapsed")
-ev = data.repo_events(repo_id, tuple(f"{t}Event" for t in picked), who.strip())
+ev = data.repo_events(repo_id, week, tuple(f"{t}Event" for t in picked), who.strip())
 if ev.empty:
     st.info("No Matching Events")
 else:
