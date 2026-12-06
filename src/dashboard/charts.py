@@ -391,3 +391,29 @@ def contribution_curve(actors: pd.DataFrame, mode: str) -> go.Figure:
     fig.update_yaxes(range=[0, 1.02], tickformat=".0%")
     fig.update_xaxes(rangemode="tozero", dtick=max(1, len(n) // 8))
     return fig
+
+
+def history_actions_chart(history: pd.DataFrame, mode: str) -> go.Figure:
+    """Running total of human actions across the cohort, one point per week."""
+    c = PALETTE[mode]
+    centers = history["week_start"] + pd.Timedelta(days=3.5)
+    hover = [
+        f"Through week of {week_label(w)}<br><b>{int(t):,}</b> Actions in Total<br>{int(a):,} This Week"
+        for w, t, a in zip(history["week_start"], history["cumulative_actions"], history["actions"], strict=True)
+    ]
+    fig = go.Figure(_area(centers, history["cumulative_actions"], hover, [True] * len(history), c))
+    _style(fig, c, history["week_start"], height=300, ytitle="Actions")
+    return fig
+
+
+def history_contributors_chart(history: pd.DataFrame, mode: str) -> go.Figure:
+    """Unique human contributors and active repositories per week across the cohort."""
+    c = PALETTE[mode]
+    centers = history["week_start"] + pd.Timedelta(days=3.5)
+    hover = [
+        f"Week of {week_label(w)}<br><b>{int(n):,}</b> Contributors<br>{int(r):,} Active Repos"
+        for w, n, r in zip(history["week_start"], history["contributors"], history["active_repos"], strict=True)
+    ]
+    fig = go.Figure(_area(centers, history["contributors"], hover, [True] * len(history), c))
+    _style(fig, c, history["week_start"], height=300, ytitle="Contributors")
+    return fig

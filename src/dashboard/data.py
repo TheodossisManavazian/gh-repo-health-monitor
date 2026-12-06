@@ -3,6 +3,7 @@
 import pandas as pd
 import streamlit as st
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from src.common.settings import load_settings
 
@@ -20,7 +21,11 @@ def _query(sql: str, **params) -> pd.DataFrame:
 def version() -> tuple:
     """Cheap "did the pipeline write anything new?" marker. Not cached: the live refresh polls it every few seconds."""
     row = _query("select max(updated_at) as last_write, count(*) as n from repo_week_metrics").iloc[0]
-    return (str(row["last_write"]), int(row["n"]))
+    try:  # the replay clock moves every hour even when no metric changed, so the header must follow it
+        clock = str(_query("select sim_now from replay_state where id = 1")["sim_now"].tolist())
+    except SQLAlchemyError:
+        clock = ""
+    return (str(row["last_write"]), int(row["n"]), clock)
 
 
 @st.cache_data(ttl=30)
@@ -183,3 +188,85 @@ def repo_response_times(repo_id: int) -> pd.DataFrame:
     )
     df["week_start"] = pd.to_datetime(df["week_start"])
     return df
+
+
+@st.cache_data(ttl=10)
+def replay_state() -> dict | None:
+    """Where the always-on replay is in simulated time, or None when it has never run (or the table does not exist)."""
+    try:
+        df = _query("select sim_now, status, seconds_per_hour from replay_state where id = 1")
+    except SQLAlchemyError:
+        return None
+    return None if df.empty else df.iloc[0].to_dict()
+
+
+@st.cache_data(ttl=30)
+def cohort_history() -> pd.DataFrame:
+    """Every week across the whole cohort: human actions, unique contributors and active repos, with running totals."""
+    df = _query(
+        """
+        select (date_trunc('week', action_at at time zone 'UTC'))::date as week_start,
+               count(*) as actions,
+               count(distinct actor_login) as contributors,
+               count(distinct repo_id) as active_repos
+        from events where not is_bot group by 1 order by 1
+        """
+    )
+    df["week_start"] = pd.to_datetime(df["week_start"])
+    df["cumulative_actions"] = df["actions"].cumsum()
+    return df
+
+
+@st.cache_data(ttl=30)
+def lifetime_totals() -> dict:
+    """Cohort-wide totals over everything stored so far."""
+    row = _query(
+        """
+        select count(*) as actions, count(distinct actor_login) as contributors, count(distinct repo_id) as repos,
+               count(distinct (date_trunc('week', action_at at time zone 'UTC'))::date) as weeks
+        from events where not is_bot
+        """
+    ).iloc[0]
+    return row.to_dict()
+
+
+@st.cache_data(ttl=30)
+def repo_lifetime() -> pd.DataFrame:
+    """One row per repo over all stored weeks. Contributors and top-3 share come from the human events (a person active
+    in several weeks counts once), response times use the same first-human-response rule as the repo page."""
+    return _query(
+        """
+        with human as (
+            select repo_id, actor_login, count(*) as n from events where not is_bot group by 1, 2
+        ), ranked as (
+            select *, row_number() over (partition by repo_id order by n desc, actor_login) as rk from human
+        ), life as (
+            select repo_id, sum(n) as actions, count(*) as contributors, sum(n) filter (where rk <= 3) as top3
+            from ranked group by repo_id
+        ), weeks as (
+            select repo_id, count(*) filter (where total_actions > 0) as active_weeks, max(active_contributors) as peak
+            from repo_week_metrics group by repo_id
+        ), opened as (
+            select repo_id, item_type, item_number, min(action_at) as opened_at, max(item_author_login) as author
+            from events where event_type in ('PullRequestEvent', 'IssuesEvent') group by 1, 2, 3
+        ), first_reply as (
+            select o.repo_id, o.item_type, extract(epoch from min(e.action_at) - o.opened_at) as seconds
+            from opened o
+            join events e on e.repo_id = o.repo_id and e.item_type = o.item_type and e.item_number = o.item_number
+             and e.event_type in ('IssueCommentEvent', 'PullRequestReviewEvent', 'PullRequestReviewCommentEvent')
+             and not e.is_bot and lower(e.actor_login) <> lower(o.author) and e.action_at >= o.opened_at
+            group by o.repo_id, o.item_type, o.item_number, o.opened_at
+        ), medians as (
+            select repo_id,
+                   percentile_cont(0.5) within group (order by seconds) filter (where item_type = 'pr') as pr_median,
+                   percentile_cont(0.5) within group (order by seconds) filter (where item_type = 'issue') as issue_median
+            from first_reply group by repo_id
+        )
+        select r.repo_name, life.actions, life.contributors, life.top3::float / life.actions as top3_share,
+               weeks.active_weeks, weeks.peak, medians.pr_median, medians.issue_median
+        from life join repos r on r.repo_id = life.repo_id
+        left join weeks on weeks.repo_id = life.repo_id
+        left join medians on medians.repo_id = life.repo_id
+        order by life.actions desc, r.repo_name
+        """
+    )
