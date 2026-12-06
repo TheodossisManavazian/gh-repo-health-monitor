@@ -22,6 +22,7 @@ GH Archive -> S3 raw files -> replay producer -> Kafka -> Spark Structured Strea
 - **Replay and Kafka:** a producer publishes the hourly files to a Kafka topic in event-time order, one simulated hour per configurable interval. Messages are keyed by repository ID so each repository's events stay ordered.
 - **Streaming:** a Spark consumer reads the topic, computes the metrics, and upserts Postgres. A checkpoint stores the Kafka offsets, so a restart resumes where it stopped. Weeks become `final` once the watermark passes their end.
 - **Lifetime:** each time a week finishes, a Spark batch job compacts the new raw days into a Parquet events layer (`events/`, one partition per UTC day), reads only the events since its last run, and adds them to a small state in Postgres (`lifetime_actor_weeks`, `lifetime_items`). From that state it updates the cohort-wide aggregates behind the Historical page (`cohort_week_totals`, `repo_lifetime`). It reuses the batch metric code, and the dashboard only reads the small output tables. The state is rebuilt from the whole Parquet layer when it is missing, the cutoff moves back, or a run died half way.
+- **Demo Prep:** `make demo-prep` runs the batch and lifetime jobs over everything before a start date and tells the producer to resume there, so a demo opens with history already loaded and only the later weeks are streamed. See [Running the Live Demo](#running-the-live-demo).
 - **Dashboard:** Streamlit reads Postgres and refreshes itself when the pipeline writes new data.
 
 Everything runs in Docker on one machine. Only the S3 bucket lives on AWS. Event fields, tables, and metric rules are in [docs/data_model.md](docs/data_model.md).
@@ -55,17 +56,87 @@ All published ports bind to `127.0.0.1` only. Postgres and Kafka are not publish
 
 ## Running the Live Demo
 
-`make live` runs the producer, the Spark consumer and the lifetime watcher as background services, so the backend keeps advancing without a terminal. Everything before `START` loads at once, then simulated time advances at `replay.seconds_per_hour`. The dashboard shows finished weeks only and redraws once each time a week completes, so a client who comes back later finds more weeks in the dropdown and a grown **Historical** page (cohort totals, cumulative actions, per-repository lifetime table), with the week-by-week breakdown on a separate **Weekly** tab. The header shows how far the data goes. Once the producer has published everything and been idle for 30 seconds, the dashboard shows all the data, including the last partial week.
+`make live` runs the producer, the Spark consumer and the lifetime watcher as background services, so the backend keeps advancing without a terminal. Simulated time advances at `replay.seconds_per_hour`. The dashboard shows finished weeks only and redraws once each time a week completes, so a client who comes back later finds more weeks in the dropdown and a grown **Historical** page (cohort totals, cumulative actions, per-repository lifetime table), with the week-by-week breakdown on a separate **Weekly** tab. The header shows how far the data goes. Once the producer has published everything and been idle for 30 seconds, the dashboard shows all the data, including the last partial week.
 
-```bash
-make live START=2023-10-23   # start (or resume where it stopped)
-make live SECONDS_PER_WEEK=20    # change the pace (a week of data passes in 20 real seconds)
-make live-logs               # follow producer and consumer
-make live-down               # stop, progress is kept
-make live-reset              # start over: clears Kafka, the checkpoint and all metrics
+### Demo Flow
+
+`make demo-prep` loads all history ahead of time, so the dashboard has data the moment the demo starts. `make live` then streams only the weeks after it.
+
+```mermaid
+flowchart LR
+    raw[(S3 or data/sample<br/>raw hourly files)]
+
+    subgraph prep [make demo-prep START=...]
+        batch[Batch job<br/>src/batch/job.py]
+        lifetime_prep[Lifetime job<br/>src/batch/lifetime.py]
+        seed[Replay seed<br/>src/replay/seed.py]
+    end
+
+    subgraph live [make live START=...]
+        producer[Producer<br/>replays hourly files]
+        kafka{{Kafka topic}}
+        consumer[Consumer<br/>Spark Structured Streaming]
+        watcher[Lifetime watcher<br/>runs once per finished week]
+    end
+
+    pg[(PostgreSQL)]
+    events[(Parquet events layer)]
+    dash[Streamlit dashboard]
+
+    raw -->|weeks before the cutoff| batch --> pg
+    raw --> lifetime_prep --> pg
+    lifetime_prep --> events
+    seed -->|replay_state: resume at the cutoff| pg
+    pg -.->|producer resumes after the cutoff| producer
+    raw -->|weeks from the cutoff on| producer --> kafka --> consumer --> pg
+    raw --> watcher
+    events <--> watcher
+    watcher --> pg
+    pg --> dash
 ```
 
-Start `make up` first. It reads the local sample data (`data/sample`, written by the generator in `src/devdata`) by default, so no AWS access is needed. For S3, set `REPLAY_INPUT_BASE` and `LIVE_COHORT` (and `AWS_PROFILE`) before `make live`. The producer keeps checking for new hourly files once it has published everything available.
+- **Cutoff:** the Monday on or before `START`. Every week before it comes from the batch jobs, so those weeks are final and visible at once. Hours from the cutoff to `START` are published unpaced, then simulated time advances at `replay.seconds_per_hour`.
+- **Producer:** reads the raw hourly files and publishes each event to Kafka in time order. It computes no metrics.
+- **Consumer:** the Spark streaming job that reads Kafka, computes the weekly metrics and writes them to Postgres.
+- **Lifetime Watcher:** a separate service that reads the raw files (not Kafka) and updates the Historical page tables whenever a week finishes.
+
+### Local Sample Data
+
+No AWS access is needed. Pick a `START` inside the sample range (2023-10-16 to 2023-11-12) with at least a week of history before it.
+
+```bash
+make up                          # build and start Postgres, Kafka, Spark and the dashboard
+make live-reset                  # clear any earlier run (the seed step refuses to run over one)
+make demo-prep START=2023-10-30  # load everything before the cutoff
+make live START=2023-10-30       # start the producer, consumer and lifetime watcher
+```
+
+### S3 Data
+
+Needs working AWS credentials (`aws sts get-caller-identity`). The prep and `make live` must get the same values.
+
+```bash
+export AWS_PROFILE=<profile>
+export REPLAY_INPUT_BASE=s3a://<bucket>/raw/
+export LIVE_COHORT=s3a://<bucket>/sample/repos.csv
+make up
+make live-reset
+make demo-prep START=<YYYY-MM-DD>
+make live START=<YYYY-MM-DD>
+```
+
+`LIVE_EVENTS_BASE` (default: the `events` Docker volume) also has to match if you change it. The prep fetches short-lived AWS credentials that expire after about 15 minutes, so run it again if a long first compaction fails. It resumes.
+
+### During the Demo
+
+```bash
+make live SECONDS_PER_WEEK=20    # change the pace (a week of data passes in 20 real seconds)
+make live-logs                   # follow the producer, consumer and lifetime watcher
+make live-down                   # stop them, progress is kept and `make live` resumes
+make down                        # stop everything, live services included
+```
+
+To start over, run `make live-reset`, then `make demo-prep` again. Response metrics for the last weeks before the cutoff stay as of the cutoff, because the consumer never sees those weeks' opening events. Once the producer has published everything and been idle for 30 seconds, the dashboard shows all the data, including the last partial week. Without `make demo-prep`, `make live` still works: the producer starts at the first raw file and the history loads through the stream, which takes longer.
 
 ## Verifying Streaming Against Batch
 
@@ -101,6 +172,7 @@ Run `make help` for the full list.
 | `make ingest ARGS="--start 2023-11-01 --end 2023-11-01"` | Download GH Archive hours, keep only the cohort repos, upload to `s3://<bucket>/raw/` with a manifest. Resumable. About 5 minutes per day with 4 workers (`--workers N`) |
 | `make batch ARGS="--start 2023-11-01 --end 2023-11-01"` | Spark batch job: read `raw/`, compute the three indicators, upsert into Postgres. Add `--dry-run` to print without writing. Safe to rerun |
 | `make lifetime ARGS="--through 2023-11-06"` | Update the Historical page tables once: compact new raw days, add the newest events (omit `--through` for all data, `--dry-run` recomputes from `raw/` without writing). `make live` does this by itself whenever a week finishes. The Parquet layer is a cache of `raw/` and safe to delete |
+| `make demo-prep START=2023-10-23` | Before a demo, after `make live-reset`: load everything before the Monday on or before `START` with the batch jobs (Overview, Repository and Historical pages), and make the producer resume at that Monday. Local sample data by default; set `REPLAY_INPUT_BASE`, `LIVE_COHORT` and `LIVE_EVENTS_BASE` to `s3a://` paths for S3, and use the same values for `make live START=…`. Response metrics for the last weeks before the Monday stay as of that Monday |
 | `make live START=2023-10-23` | Start the always-on producer and consumer (resumes where it stopped). Add `SECONDS_PER_WEEK=20` to change the pace |
 | `make live-down` / `make live-logs` | Stop (progress kept) / follow the producer and consumer logs |
 | `make live-reset` | Start the live feed over: clears Kafka, the checkpoint, the replay position and all metrics |

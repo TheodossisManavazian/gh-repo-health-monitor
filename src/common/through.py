@@ -35,3 +35,9 @@ def _finished_through(cur) -> date:
     )
     newest = cur.fetchone()[0]
     return NOTHING_YET if newest is None else newest + timedelta(days=7)
+
+
+def demo_cutoff(start: date) -> date:
+    """Where the batch prep stops and the stream takes over for a demo that starts at `start`: the Monday on or before
+    it. Weeks are Monday to Monday, so the stream's first week is whole and every week before the cutoff is final."""
+    return start - timedelta(days=start.weekday())

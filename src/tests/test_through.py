@@ -4,7 +4,7 @@ from datetime import date
 
 import psycopg
 
-from src.common.through import NO_LIMIT, NOTHING_YET, finished_through
+from src.common.through import NO_LIMIT, NOTHING_YET, demo_cutoff, finished_through
 
 
 class FakeConn:
@@ -47,3 +47,9 @@ def test_running_replay_ends_after_the_newest_final_week():
 
 def test_running_replay_without_a_final_week_shows_nothing():
     assert finished_through(FakeConn(("catching_up", False), newest=None)) == NOTHING_YET
+
+
+def test_demo_cutoff_is_the_monday_on_or_before_the_start():
+    assert demo_cutoff(date(2023, 10, 23)) == date(2023, 10, 23)  # a Monday
+    assert demo_cutoff(date(2023, 10, 26)) == date(2023, 10, 23)  # mid-week
+    assert demo_cutoff(date(2023, 10, 29)) == date(2023, 10, 23)  # Sunday

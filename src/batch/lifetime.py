@@ -1,6 +1,7 @@
 """Lifetime aggregates for the Historical page: events -> cohort_week_totals, repo_lifetime and lifetime_meta.
 
     make lifetime ARGS="--through 2023-11-06"     # everything before that UTC day (omit for all data)
+    make demo-prep START=2023-10-23               # before a demo: also runs this job, up to the demo start's Monday
     python3 -m src.batch.lifetime --follow        # the compose `lifetime` service
 
 Each run does three things:
@@ -23,7 +24,7 @@ import psycopg
 from psycopg import sql
 
 from src.common.settings import load_settings
-from src.common.through import NO_LIMIT, NOTHING_YET, finished_through
+from src.common.through import NO_LIMIT, NOTHING_YET, demo_cutoff, finished_through
 
 # Same statements as in db/init.sql, so a database created before these tables existed keeps working.
 DDL = """
@@ -298,10 +299,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--events-base", default=s.events_uri, help="where the compacted Parquet events layer lives")
     ap.add_argument("--cohort", default=s.cohort_uri, help="cohort CSV with repo_id, repo_name")
     ap.add_argument("--through", type=date.fromisoformat, help="only events before this UTC day (default: all data)")
+    ap.add_argument("--demo-start", type=date.fromisoformat, help="precompute for a live start on this day (sets --through)")
     ap.add_argument("--dry-run", action="store_true", help="recompute from the raw files and print, write nothing")
     ap.add_argument("--follow", action="store_true", help="run forever, updating whenever a week finishes")
     ap.add_argument("--poll-seconds", type=int, default=10, help="with --follow: seconds between checks")
     args = ap.parse_args(argv)
+    if args.demo_start:
+        args.through = demo_cutoff(args.demo_start)
+        print(f"[lifetime] demo start {args.demo_start}: precomputing through {args.through}", flush=True)
     return follow(args) if args.follow else compute(args)
 
 

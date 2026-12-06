@@ -13,7 +13,7 @@ RUN := $(COMPOSE) run --rm spark-app
 SUBMIT := /opt/spark/bin/spark-submit
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs ps psql reset-db ingest batch lifetime live live-down live-logs live-reset compare test lint
+.PHONY: help up down logs ps psql reset-db ingest batch lifetime demo-prep live live-down live-logs live-reset compare test lint
 
 help: ## Show this list
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
@@ -22,8 +22,8 @@ up: ## Build and start Postgres, Kafka, Spark (master + worker) and the dashboar
 	$(COMPOSE) up -d --build --wait kafka postgres spark-master spark-worker dashboard
 	@echo "Dashboard: http://localhost:8501   Spark UI: http://localhost:8080"
 
-down: ## Stop everything (keeps the database volume)
-	$(COMPOSE) down
+down: ## Stop everything, live services included (keeps the database volume)
+	$(COMPOSE) --profile live down
 
 logs: ## Follow container logs
 	$(COMPOSE) logs -f --tail=100
@@ -45,6 +45,26 @@ batch: ## Run the Spark batch job over raw/ and write Postgres. Usage: make batc
 
 lifetime: ## Update the Historical page tables once (compacts new raw days, adds the newest events). Usage: make lifetime ARGS="--through 2023-11-06" (omit for all data; --dry-run to skip writing)
 	$(AWS_ENV) && $(RUN) $(SUBMIT) src/batch/lifetime.py $(ARGS)
+
+# Same inputs as the `lifetime` watcher service in docker-compose.yml, so the prep and the watcher share one events layer.
+REPLAY_INPUT_BASE ?= file:///data/sample/raw/
+LIVE_COHORT ?= file:///data/sample/repos.csv
+LIVE_EVENTS_BASE ?= file:///events/
+
+# AWS credentials are only fetched when one of the paths is on S3, so the local sample data needs no AWS login.
+PREP_RUN = $(COMPOSE) run --rm --no-deps -e SPARK_MASTER_URL='local[*]' spark-app
+PREP_ENV = $(if $(findstring s3a://,$(REPLAY_INPUT_BASE)$(LIVE_COHORT)$(LIVE_EVENTS_BASE)),$(AWS_ENV),true)
+
+# Everything before the demo's first Monday is loaded ahead of time, so the dashboard has data at once and the stream
+# only handles the weeks after it. Three steps, all in local Spark mode against the same inputs as the live services:
+#   1. batch job   -> repo_week_metrics, repo_response_metrics, events (Overview and Repository pages)
+#   2. lifetime job -> the Historical page tables and the shared Parquet events layer
+#   3. replay seed -> tells the producer to resume at that Monday instead of the first raw file
+demo-prep: ## Load history before a demo. Usage: make demo-prep START=2023-10-23 (after live-reset, before `make live START=...`). Local sample data by default, S3 when REPLAY_INPUT_BASE etc. are s3a://
+	@test -n "$(START)" || { echo "Usage: make demo-prep START=YYYY-MM-DD"; exit 2; }
+	$(PREP_ENV) && $(PREP_RUN) $(SUBMIT) src/batch/job.py --demo-start $(START) --input-base=$(REPLAY_INPUT_BASE) --cohort=$(LIVE_COHORT)
+	$(PREP_ENV) && $(PREP_RUN) $(SUBMIT) src/batch/lifetime.py --demo-start $(START) --input-base=$(REPLAY_INPUT_BASE) --cohort=$(LIVE_COHORT) --events-base=$(LIVE_EVENTS_BASE)
+	$(PREP_RUN) python3 -m src.replay.seed --start $(START)
 
 # Always-on simulated live feed. START is the simulated "today": everything before it loads at once, then time advances
 # at replay.seconds_per_hour. Reads data/sample by default. For S3: REPLAY_INPUT_BASE=s3a://.../raw/ LIVE_COHORT=s3a://.../repos.csv
