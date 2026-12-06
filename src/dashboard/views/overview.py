@@ -1,4 +1,4 @@
-"""Overview page: cohort totals, trend, busiest repos and the repository table. Clicking a row opens the repo page."""
+"""Weekly page: cohort totals, trend, busiest repos and the repository table. Clicking a row opens the repo page."""
 
 import pandas as pd
 import streamlit as st

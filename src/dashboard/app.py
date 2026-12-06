@@ -1,4 +1,4 @@
-"""Streamlit dashboard entry point: page config, header, navigation and the week picker, then the chosen page.
+"""Streamlit dashboard entry point: page config, header, navigation and the week picker, then the chosen page (Historical first).
 
 Pages live in views/. The selected week is shared through st.session_state["week"] and the `week` URL parameter.
 """
@@ -16,10 +16,10 @@ from src.dashboard.style import CSS
 st.set_page_config(page_title="OSS Health Monitor", page_icon=None, layout="wide")
 st.markdown(CSS, unsafe_allow_html=True)
 
-overview_page = st.Page("views/overview.py", title="Overview", default=True)
+historical_page = st.Page("views/historical.py", title="Historical", default=True)
+weekly_page = st.Page("views/overview.py", title="Weekly", url_path="weekly")
 repository_page = st.Page("views/repository.py", title="Repository", url_path="repository")
-historical_page = st.Page("views/historical.py", title="Historical", url_path="historical")
-nav = st.navigation([overview_page, repository_page, historical_page], position="hidden")
+nav = st.navigation([historical_page, weekly_page, repository_page], position="hidden")
 
 try:
     weeks_df = data.weeks()
@@ -43,15 +43,17 @@ if nav.title != "Historical":
     ]
 newest_week = weeks_df["week_start"].iloc[0]
 replay = data.replay_state()
-if replay:
-    # The replay keeps its own clock: show it instead of guessing from the newest event
-    pills.append(f"Simulated Now: {pd.Timestamp(replay['sim_now']).tz_convert('UTC'):%b %-d, %H:%M} UTC")
+through = data._through()
+if replay and through != data.NO_LIMIT:
+    # Finished weeks only: the page redraws when the next week completes
+    pills.append(f"Data Through {pd.Timestamp(through) - pd.Timedelta(minutes=1):%b %-d, %Y, %H:%M} UTC")
 elif cov["events"] and not weeks_df["all_final"].iloc[0]:
     # The newest week is still filling in: say how far into it the data has got (events carry UTC times)
     start = pd.Timestamp(newest_week, tz="UTC")
     hour = min(168, max(1, int((pd.Timestamp(cov["last_event"]).tz_convert("UTC") - start).total_seconds() // 3600) + 1))
-    pills.append(f"Week of {week_label(newest_week)}: Hour {hour} of 168")
-    pills.append(f"Data Through {pd.Timestamp(cov['last_event']).tz_convert('UTC'):%b %-d, %H:%M} UTC")
+    if nav.title != "Historical":
+        pills.append(f"Week of {week_label(newest_week)}: Hour {hour} of 168")
+    pills.append(f"Data Through {pd.Timestamp(cov['last_event']).tz_convert('UTC'):%b %-d, %Y, %H:%M} UTC")
 status_pill = {"catching_up": "Catching Up", "running": "Replaying", "caught_up": "Caught Up"}.get(
     replay["status"] if replay else "", "Historical Replay"
 )
@@ -78,9 +80,9 @@ if st.session_state.get("week") not in week_options:
 tabs, pick = st.columns([3, 2], vertical_alignment="center")
 with tabs:
     a, b, h, _, c = st.columns([1, 1, 1, 1, 1], vertical_alignment="center")
-    a.page_link(overview_page, label="Overview", use_container_width=True)
-    b.page_link(repository_page, label="Repository", use_container_width=True)
-    h.page_link(historical_page, label="Historical", use_container_width=True)
+    a.page_link(historical_page, label="Historical", use_container_width=True)
+    b.page_link(weekly_page, label="Weekly", use_container_width=True)
+    h.page_link(repository_page, label="Repository", use_container_width=True)
     live = c.toggle("Live", value=True, key="live", help="Re-query the database every few seconds and refresh when the pipeline wrote new data")
 if nav.title != "Historical":
     with pick:

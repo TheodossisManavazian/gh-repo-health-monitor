@@ -1,5 +1,7 @@
 """Read-only queries for the dashboard. Everything comes from Postgres."""
 
+from datetime import date, timedelta
+
 import pandas as pd
 import streamlit as st
 from sqlalchemy import create_engine, text
@@ -13,19 +15,50 @@ def _engine():
     return create_engine(load_settings().sqlalchemy_url, pool_pre_ping=True)
 
 
+NO_LIMIT = date(9999, 12, 31)
+NOTHING_YET = date(1970, 1, 1)
+
+
+def _through_uncached() -> date:
+    """With the always-on replay running, the dashboard shows finished weeks only: this is the end (exclusive) of the
+    newest week whose metrics are all final, and everything later is hidden. Without a replay there is no limit."""
+    with _engine().connect() as conn:
+        try:
+            state = conn.execute(
+                text("select status, updated_at < now() - interval '30 seconds' from replay_state where id = 1")
+            ).first()
+        except SQLAlchemyError:
+            return NO_LIMIT
+        if state is None:
+            return NO_LIMIT
+        if state[0] == "caught_up" and state[1]:
+            return NO_LIMIT  # nothing more is coming, so the last (unfinalizable) week is as complete as it gets
+        newest = conn.execute(
+            text("select max(week_start) from (select week_start from repo_week_metrics group by 1 having bool_and(status = 'final')) t")
+        ).scalar()
+    return NOTHING_YET if newest is None else newest + timedelta(days=7)
+
+
+@st.cache_data(ttl=5)
+def _through() -> date:
+    return _through_uncached()
+
+
 def _query(sql: str, **params) -> pd.DataFrame:
+    """Every query can use :through to leave out weeks that are not finished yet (see _through_uncached)."""
+    params.setdefault("through", _through())
     with _engine().connect() as conn:
         return pd.read_sql(text(sql), conn, params=params)
 
 
 def version() -> tuple:
-    """Cheap "did the pipeline write anything new?" marker. Not cached: the live refresh polls it every few seconds."""
+    """Cheap "did the page content change?" marker. Not cached: the live refresh polls it every few seconds.
+    With the replay running it changes once per finished week, otherwise whenever the pipeline writes."""
+    through = _through_uncached()
+    if through != NO_LIMIT:
+        return (str(through),)
     row = _query("select max(updated_at) as last_write, count(*) as n from repo_week_metrics").iloc[0]
-    try:  # the replay clock moves every hour even when no metric changed, so the header must follow it
-        clock = str(_query("select sim_now from replay_state where id = 1")["sim_now"].tolist())
-    except SQLAlchemyError:
-        clock = ""
-    return (str(row["last_write"]), int(row["n"]), clock)
+    return (str(row["last_write"]), int(row["n"]))
 
 
 @st.cache_data(ttl=30)
@@ -37,7 +70,7 @@ def weeks() -> pd.DataFrame:
                count(*) filter (where total_actions > 0) as active_repos,
                sum(total_actions) as total_actions,
                bool_and(status = 'final') as all_final
-        from repo_week_metrics group by week_start order by week_start desc
+        from repo_week_metrics where week_start < :through group by week_start order by week_start desc
         """
     )
     df["week_start"] = pd.to_datetime(df["week_start"]).dt.date
@@ -50,7 +83,7 @@ def coverage() -> dict:
         """
         select count(*) as events, min(event_created_at) as first_event, max(event_created_at) as last_event,
                count(distinct date_trunc('day', event_created_at)) as days
-        from events
+        from events where event_created_at < :through
         """
     ).iloc[0]
     return row.to_dict()
@@ -90,14 +123,14 @@ def overview(week) -> pd.DataFrame:
 
 @st.cache_data(ttl=30)
 def repo_weeks(repo_id: int) -> pd.DataFrame:
-    df = _query("select * from repo_week_metrics where repo_id = :id order by week_start", id=repo_id)
+    df = _query("select * from repo_week_metrics where repo_id = :id and week_start < :through order by week_start", id=repo_id)
     df["week_start"] = pd.to_datetime(df["week_start"])
     return df
 
 
 @st.cache_data(ttl=30)
 def repo_responses(repo_id: int) -> pd.DataFrame:
-    df = _query("select * from repo_response_metrics where repo_id = :id order by week_start", id=repo_id)
+    df = _query("select * from repo_response_metrics where repo_id = :id and week_start < :through order by week_start", id=repo_id)
     df["week_start"] = pd.to_datetime(df["week_start"])
     return df
 
@@ -108,7 +141,7 @@ def repo_events(repo_id: int, limit: int = 300) -> pd.DataFrame:
     return _query(
         """
         select action_at, event_type, actor_login, is_bot, item_type, item_number, repo_name
-        from events where repo_id = :id order by action_at desc limit :limit
+        from events where repo_id = :id and action_at < :through order by action_at desc limit :limit
         """,
         id=repo_id,
         limit=limit,
@@ -122,6 +155,7 @@ def cohort_matrix() -> pd.DataFrame:
         """
         select r.repo_name, m.week_start, m.total_actions
         from repo_week_metrics m join repos r on r.repo_id = m.repo_id
+        where m.week_start < :through
         """
     )
     df["week_start"] = pd.to_datetime(df["week_start"])
@@ -136,7 +170,7 @@ def repo_hour_counts(repo_id: int) -> pd.DataFrame:
         select extract(isodow from action_at at time zone 'UTC')::int as dow,
                extract(hour from action_at at time zone 'UTC')::int as hr,
                count(*) as n
-        from events where repo_id = :id and not is_bot group by 1, 2
+        from events where repo_id = :id and not is_bot and action_at < :through group by 1, 2
         """,
         id=repo_id,
     )
@@ -171,7 +205,7 @@ def repo_response_times(repo_id: int) -> pd.DataFrame:
         with opened as (
             select item_type, item_number, min(action_at) as opened_at, max(item_author_login) as author
             from events
-            where repo_id = :id and event_type in ('PullRequestEvent', 'IssuesEvent')
+            where repo_id = :id and event_type in ('PullRequestEvent', 'IssuesEvent') and action_at < :through
             group by item_type, item_number
         )
         select (date_trunc('week', o.opened_at at time zone 'UTC'))::date as week_start,
@@ -182,6 +216,7 @@ def repo_response_times(repo_id: int) -> pd.DataFrame:
           on e.repo_id = :id and e.item_type = o.item_type and e.item_number = o.item_number
          and e.event_type in ('IssueCommentEvent', 'PullRequestReviewEvent', 'PullRequestReviewCommentEvent')
          and not e.is_bot and lower(e.actor_login) <> lower(o.author) and e.action_at >= o.opened_at
+         and e.action_at < :through
         group by o.item_type, o.item_number, o.opened_at
         """,
         id=repo_id,
@@ -209,7 +244,7 @@ def cohort_history() -> pd.DataFrame:
                count(*) as actions,
                count(distinct actor_login) as contributors,
                count(distinct repo_id) as active_repos
-        from events where not is_bot group by 1 order by 1
+        from events where not is_bot and action_at < :through group by 1 order by 1
         """
     )
     df["week_start"] = pd.to_datetime(df["week_start"])
@@ -224,7 +259,7 @@ def lifetime_totals() -> dict:
         """
         select count(*) as actions, count(distinct actor_login) as contributors, count(distinct repo_id) as repos,
                count(distinct (date_trunc('week', action_at at time zone 'UTC'))::date) as weeks
-        from events where not is_bot
+        from events where not is_bot and action_at < :through
         """
     ).iloc[0]
     return row.to_dict()
@@ -237,7 +272,7 @@ def repo_lifetime() -> pd.DataFrame:
     return _query(
         """
         with human as (
-            select repo_id, actor_login, count(*) as n from events where not is_bot group by 1, 2
+            select repo_id, actor_login, count(*) as n from events where not is_bot and action_at < :through group by 1, 2
         ), ranked as (
             select *, row_number() over (partition by repo_id order by n desc, actor_login) as rk from human
         ), life as (
@@ -245,16 +280,17 @@ def repo_lifetime() -> pd.DataFrame:
             from ranked group by repo_id
         ), weeks as (
             select repo_id, count(*) filter (where total_actions > 0) as active_weeks, max(active_contributors) as peak
-            from repo_week_metrics group by repo_id
+            from repo_week_metrics where week_start < :through group by repo_id
         ), opened as (
             select repo_id, item_type, item_number, min(action_at) as opened_at, max(item_author_login) as author
-            from events where event_type in ('PullRequestEvent', 'IssuesEvent') group by 1, 2, 3
+            from events where event_type in ('PullRequestEvent', 'IssuesEvent') and action_at < :through group by 1, 2, 3
         ), first_reply as (
             select o.repo_id, o.item_type, extract(epoch from min(e.action_at) - o.opened_at) as seconds
             from opened o
             join events e on e.repo_id = o.repo_id and e.item_type = o.item_type and e.item_number = o.item_number
              and e.event_type in ('IssueCommentEvent', 'PullRequestReviewEvent', 'PullRequestReviewCommentEvent')
              and not e.is_bot and lower(e.actor_login) <> lower(o.author) and e.action_at >= o.opened_at
+             and e.action_at < :through
             group by o.repo_id, o.item_type, o.item_number, o.opened_at
         ), medians as (
             select repo_id,
