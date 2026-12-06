@@ -79,11 +79,10 @@ if st.session_state.get("week") not in week_options:
 
 tabs, pick = st.columns([3, 2], vertical_alignment="center")
 with tabs:
-    a, b, h, _, c = st.columns([1, 1, 1, 1, 1], vertical_alignment="center")
+    a, b, h, _ = st.columns([1, 1, 1, 1], vertical_alignment="center")
     a.page_link(historical_page, label="Historical", use_container_width=True)
     b.page_link(weekly_page, label="Weekly", use_container_width=True)
     h.page_link(repository_page, label="Repository", use_container_width=True)
-    live = c.toggle("Live", value=True, key="live", help="Re-query the database every few seconds and refresh when the pipeline wrote new data")
 if nav.title != "Historical":
     with pick:
         week = st.selectbox(
@@ -94,7 +93,7 @@ if nav.title != "Historical":
     st.query_params["week"] = week.isoformat()
 
 
-@st.fragment(run_every="5s" if live else None)
+@st.fragment(run_every="5s")
 def watch_for_new_data() -> None:
     """Polls a tiny uncached query. When the pipeline has written something new, drop the cache and rerun the page."""
     now = data.version()
