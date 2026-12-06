@@ -58,7 +58,7 @@ All published ports bind to `127.0.0.1` only. Postgres and Kafka are not publish
 
 ```bash
 make live START=2023-10-23   # start (or resume where it stopped)
-make live SECONDS_PER_HOUR=0.5   # change the pace (a week passes in about 84 seconds)
+make live SECONDS_PER_WEEK=20    # change the pace (a week of data passes in 20 real seconds)
 make live-logs               # follow producer and consumer
 make live-down               # stop, progress is kept
 make live-reset              # start over: clears Kafka, the checkpoint and all metrics
@@ -99,7 +99,7 @@ Run `make help` for the full list.
 | `make reset-db` | Delete the database volume. `db/init.sql` runs again on the next `make up` |
 | `make ingest ARGS="--start 2023-11-01 --end 2023-11-01"` | Download GH Archive hours, keep only the cohort repos, upload to `s3://<bucket>/raw/` with a manifest. Resumable. About 5 minutes per day with 4 workers (`--workers N`) |
 | `make batch ARGS="--start 2023-11-01 --end 2023-11-01"` | Spark batch job: read `raw/`, compute the three indicators, upsert into Postgres. Add `--dry-run` to print without writing. Safe to rerun |
-| `make live START=2023-10-23` | Start the always-on producer and consumer (resumes where it stopped). Add `SECONDS_PER_HOUR=0.5` to change the pace |
+| `make live START=2023-10-23` | Start the always-on producer and consumer (resumes where it stopped). Add `SECONDS_PER_WEEK=20` to change the pace |
 | `make live-down` / `make live-logs` | Stop (progress kept) / follow the producer and consumer logs |
 | `make live-reset` | Start the live feed over: clears Kafka, the checkpoint, the replay position and all metrics |
 | `make compare ARGS="--start ... --end ..."` | Streaming results in Postgres vs. the batch answer key |

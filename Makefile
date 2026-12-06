@@ -45,8 +45,8 @@ batch: ## Run the Spark batch job over raw/ and write Postgres. Usage: make batc
 
 # Always-on simulated live feed. START is the simulated "today": everything before it loads at once, then time advances
 # at replay.seconds_per_hour. Reads data/sample by default. For S3: REPLAY_INPUT_BASE=s3a://.../raw/ LIVE_COHORT=s3a://.../repos.csv
-live: ## Start the always-on producer + consumer. Usage: make live START=2023-10-23 [SECONDS_PER_HOUR=0.5] (resumes where it stopped)
-	REPLAY_ANCHOR='$(START)' REPLAY_SECONDS_PER_HOUR='$(SECONDS_PER_HOUR)' $(COMPOSE) --profile live up -d --no-deps producer consumer
+live: ## Start the always-on producer + consumer. Usage: make live START=2023-10-23 [SECONDS_PER_WEEK=20] (resumes where it stopped; SECONDS_PER_HOUR also works)
+	REPLAY_ANCHOR='$(START)' REPLAY_SECONDS_PER_HOUR='$(if $(SECONDS_PER_WEEK),$(shell awk 'BEGIN{print $(SECONDS_PER_WEEK)/168}'),$(SECONDS_PER_HOUR))' $(COMPOSE) --profile live up -d --no-deps producer consumer
 	@echo "Producer and consumer running. Follow with: make live-logs   Dashboard: http://localhost:8501"
 
 live-down: ## Stop the always-on producer + consumer (progress is kept; `make live` resumes)
