@@ -31,6 +31,9 @@ ENV_OVERRIDES = {
     "STREAM_LATENESS": "streaming.lateness",
     "RESPONSE_HORIZON_DAYS": "streaming.response_horizon_days",
     "KAFKA_BOOTSTRAP_SERVERS": "kafka.bootstrap_servers",
+    "REPLAY_INPUT_BASE": "replay.input_base",
+    "REPLAY_ANCHOR": "replay.anchor",
+    "REPLAY_SECONDS_PER_HOUR": "replay.seconds_per_hour",
 }
 
 _REF = re.compile(r"\$\{([^}]+)\}")
@@ -120,6 +123,9 @@ class Settings:
     kafka_topic: str
     kafka_partitions: int
     replay_seconds_per_hour: float
+    replay_input_base: str
+    replay_anchor: str
+    replay_idle_seconds: float
 
     def s3a_uri(self, prefix: str = "") -> str:
         """s3a:// address Spark uses to reach the bucket."""
@@ -177,4 +183,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
         kafka_topic=c["kafka"]["topic"],
         kafka_partitions=int(c["kafka"]["partitions"]),
         replay_seconds_per_hour=float(c["replay"]["seconds_per_hour"]),
+        replay_input_base=c["replay"]["input_base"],
+        replay_anchor=str(c["replay"]["anchor"] or ""),
+        replay_idle_seconds=float(c["replay"]["idle_poll_seconds"]),
     )

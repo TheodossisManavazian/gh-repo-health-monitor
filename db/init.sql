@@ -67,3 +67,15 @@ CREATE TABLE IF NOT EXISTS coverage_hours (
     original_bytes  BIGINT,
     sha256          TEXT
 );
+
+-- Where the always-on replay producer is in simulated time (one row). The dashboard shows it as "Simulated Now".
+-- The producer also creates this table itself, so volumes created before it existed keep working.
+CREATE TABLE IF NOT EXISTS replay_state (
+    id               INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    last_hour        TIMESTAMPTZ NOT NULL,
+    sim_now          TIMESTAMPTZ NOT NULL,
+    anchor           TIMESTAMPTZ,
+    status           TEXT        NOT NULL CHECK (status IN ('catching_up', 'running', 'caught_up')),
+    seconds_per_hour NUMERIC     NOT NULL,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
