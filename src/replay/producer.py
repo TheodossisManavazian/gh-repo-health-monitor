@@ -1,8 +1,7 @@
 """Replay producer: reads the hourly files under raw/ and publishes every event to a Kafka topic.
 
-    make replay-local                      # data/sample, no AWS needed
-    make replay ARGS="--start 2023-11-01 --end 2023-11-07"     # S3 raw/
-    make live START=2023-10-23                                 # always-on: `--follow` as a compose service
+    make live START=2023-10-23     # always-on: `--follow` as a compose service, reads data/sample by default
+    python3 -m src.replay.producer --start 2023-11-01 --end 2023-11-07     # one-off replay of a date range
 
 Hours are published oldest first. Inside an hour, events are sorted by their event time (`created_at`), so Kafka holds
 the whole replay in time order. The message key is the repo id (one repo's events stay in order within a partition)

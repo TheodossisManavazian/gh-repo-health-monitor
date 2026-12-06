@@ -54,21 +54,7 @@ All published ports bind to `127.0.0.1` only. Postgres and Kafka are not publish
 
 ## Running the Live Demo
 
-Start the consumer and the producer in two terminals, then open the dashboard. The dashboard shows whatever is in Postgres on each load. Its **Live** toggle (off by default) polls every 5 seconds and redraws as new data arrives.
-
-```bash
-make up
-make stream-kafka                                        # terminal 1: Spark consumer (leave running)
-make replay ARGS="--start 2023-04-03 --end 2023-04-30"   # terminal 2: producer, reads S3 raw/
-make demo-reset                                          # between runs (stop both first)
-```
-
-- **Pacing:** `replay.seconds_per_hour` in `config/config.yaml`, or `--seconds-per-hour` (0 means as fast as possible).
-- **Reset:** `make demo-reset` clears the Kafka topic and checkpoint, then deletes Postgres rows from `DEMO_START` (default 2023-04-03) onward. History before that date stays as the batch baseline.
-
-### Always-On Mode
-
-`make live` runs the producer and the Spark consumer as background services, so the backend keeps advancing without a terminal. Everything before `START` loads at once, then simulated time advances at `replay.seconds_per_hour`. Come back later and the dashboard has more weeks in the dropdown, and the **Historical** page (cohort totals, cumulative actions, per-repository lifetime table) has grown with them. The header shows the simulated clock.
+`make live` runs the producer and the Spark consumer as background services, so the backend keeps advancing without a terminal. Everything before `START` loads at once, then simulated time advances at `replay.seconds_per_hour`. The dashboard shows finished weeks only and redraws once each time a week completes, so a client who comes back later finds more weeks in the dropdown and a grown **Historical** page (cohort totals, cumulative actions, per-repository lifetime table), with the week-by-week breakdown on a separate **Weekly** tab. The header shows how far the data goes. Once the producer has published everything and been idle for 30 seconds, the dashboard shows all the data, including the last partial week.
 
 ```bash
 make live START=2023-10-23   # start (or resume where it stopped)
@@ -78,16 +64,7 @@ make live-down               # stop, progress is kept
 make live-reset              # start over: clears Kafka, the checkpoint and all metrics
 ```
 
-It reads `data/sample` by default. For S3, set `REPLAY_INPUT_BASE` and `LIVE_COHORT` (and `AWS_PROFILE`) before `make live`. The producer keeps checking for new hourly files once it has published everything available.
-
-### Local Sample Data
-
-The repository includes a generator for synthetic data (`src/devdata`) that writes to `data/sample/`. The producer and consumer can read it directly with no AWS access.
-
-```bash
-make stream-kafka ARGS="--cohort file:///data/sample/repos.csv"
-make replay ARGS="--input-base file:///data/sample/raw/ --start 2023-10-23 --end 2023-10-29 --seconds-per-hour 5"
-```
+Start `make up` first. It reads the local sample data (`data/sample`, written by the generator in `src/devdata`) by default, so no AWS access is needed. For S3, set `REPLAY_INPUT_BASE` and `LIVE_COHORT` (and `AWS_PROFILE`) before `make live`. The producer keeps checking for new hourly files once it has published everything available.
 
 ## Verifying Streaming Against Batch
 
@@ -122,10 +99,9 @@ Run `make help` for the full list.
 | `make reset-db` | Delete the database volume. `db/init.sql` runs again on the next `make up` |
 | `make ingest ARGS="--start 2023-11-01 --end 2023-11-01"` | Download GH Archive hours, keep only the cohort repos, upload to `s3://<bucket>/raw/` with a manifest. Resumable. About 5 minutes per day with 4 workers (`--workers N`) |
 | `make batch ARGS="--start 2023-11-01 --end 2023-11-01"` | Spark batch job: read `raw/`, compute the three indicators, upsert into Postgres. Add `--dry-run` to print without writing. Safe to rerun |
-| `make replay` | Kafka producer: publish the hourly files to the topic in event-time order |
-| `make stream-kafka` | Spark consumer: read the Kafka topic and update Postgres |
-| `make kafka-reset` | Delete the Kafka topic and the consumer checkpoint so a replay starts fresh (Postgres rows stay) |
-| `make demo-reset` | `kafka-reset` plus deleting Postgres rows from `DEMO_START` onward |
+| `make live START=2023-10-23` | Start the always-on producer and consumer (resumes where it stopped). Add `SECONDS_PER_HOUR=0.5` to change the pace |
+| `make live-down` / `make live-logs` | Stop (progress kept) / follow the producer and consumer logs |
+| `make live-reset` | Start the live feed over: clears Kafka, the checkpoint, the replay position and all metrics |
 | `make compare ARGS="--start ... --end ..."` | Streaming results in Postgres vs. the batch answer key |
 | `make test` / `make lint` | pytest / ruff, run inside the Spark image |
 

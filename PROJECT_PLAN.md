@@ -118,7 +118,7 @@ Confirm this list and each action value in the feasibility study. Record results
 gh-repo-health-monitor/
   PROJECT_PLAN.md            <- this file
   README.md                  <- how to run
-  Makefile                   <- up / down / logs / ps / psql / reset-db / ingest / batch / replay / stream-kafka / kafka-reset / demo-reset / compare / test / lint
+  Makefile                   <- up / down / logs / ps / psql / reset-db / ingest / batch / live / live-down / live-logs / live-reset / compare / test / lint
   docker-compose.yml
   big_data_project_proposal.pdf
   DESIGN.md  PRODUCT.md      <- dashboard design and product notes
@@ -167,7 +167,7 @@ Legend: `[ ]` todo, `[~]` in progress, `[x]` done. Update as you go.
 
 **Streaming**
 - [x] Streaming implementation of the 3 indicators: two `transformWithStateInPandas` processors in event-time mode (weekly activity, response tracking), `foreachBatch` upserts of full aggregates, supporting `events` rows, duplicates ignored inside the state, weeks finalized by timers when the watermark passes them. Metric math in `src/streaming/logic.py`, written independently of the batch code
-- [x] Replay producer and Kafka: `make replay` publishes each raw event, keyed by repo ID, in event-time order at `replay.seconds_per_hour`. `make stream-kafka` reads the topic with the same metric code and checkpoints offsets in the `checkpoints` volume. Event-time ordering fixes the earlier file-order problem
+- [x] Replay producer and Kafka: `make live` runs the producer (`--follow`, resumes from `replay_state`) and the consumer as compose services: it publishes each raw event, keyed by repo ID, in event-time order at `replay.seconds_per_hour`, and the consumer reads the topic with the same metric code and checkpoints offsets in the `checkpoints` volume. Event-time ordering fixes the earlier file-order problem
 - [x] Batch vs. streaming comparison harness (`make compare`): recomputes batch in memory from the same raw files and diffs it against Postgres. Hard fields must match, cutoff-dependent fields are reported separately, exit code 0/1. On the sample data after a Kafka run: no differences
 - [~] Remaining validation: run `make compare` with injected faults (duplicate, out-of-order, too-late events via `src/devdata`), run on real S3 data, restart and recovery tests, more than one partition / worker, latency and throughput measurement
 - Known gaps: streaming `final` means "the week closed" while batch `final` means "7 days of follow-up", so `status` is not compared. The bot filter is still a suffix rule plus a short list (see Risks)
@@ -195,7 +195,7 @@ Scale caveat: several containers on one laptop show distributed execution, not c
 ### Phase 4: Analyze and Deliver
 - [ ] 3+ repo case studies with comparable windows, charts, limitations, and an action or "evidence insufficient"
 - [ ] Business report (lead with findings and actions) and slides
-- [ ] Live demo script: ingestion, metric update, restart recovery (`make demo-reset` between runs)
+- [ ] Live demo script: ingestion, metric update, restart recovery (`make live-reset` between runs)
 - [ ] Final README, tests passing, pinned deps, config examples
 
 **Stretch (only if time):** longer historical baseline, wider ecosystem coverage, a general cleaned-event Parquet layer.
