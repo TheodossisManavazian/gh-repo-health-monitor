@@ -139,8 +139,8 @@ def repo_events(repo_id: int, event_types: tuple[str, ...] = (), actor: str = ""
         select action_at, event_type, actor_login, is_bot, item_type, item_number, repo_name
         from events
         where repo_id = :id and action_at < :through
-          and (cardinality(:types) = 0 or event_type = any(:types))
-          and (:actor = '' or actor_login ilike '%' || :actor || '%')
+          and (cardinality(cast(:types as text[])) = 0 or event_type = any(cast(:types as text[])))
+          and (cast(:actor as text) = '' or actor_login ilike '%' || cast(:actor as text) || '%')
         order by action_at desc limit :limit
         """,
         id=repo_id,
