@@ -45,7 +45,8 @@ def _style(
         showlegend=False,
         bargap=0,
         xaxis=dict(
-            type="date", range=[x.isoformat() for x in _x_range(weeks)], tickformat="%b %-d", dtick=7 * 86400000 * (
+            type="date", range=[x.isoformat() for x in _x_range(weeks)], tickformat="%b %-d", tick0=weeks.min().isoformat(),
+            dtick=7 * 86400000 * (
                 1 if weeks.nunique() <= 10 else 4),
             showgrid=False, linecolor=c["axis"], ticks="outside", tickcolor=c["axis"], tickfont=dict(color=c["muted"]),
             automargin=True,
