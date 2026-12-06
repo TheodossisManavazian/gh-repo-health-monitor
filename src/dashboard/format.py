@@ -43,15 +43,13 @@ def week_label(day) -> str:
     return f"{day:%b} {day.day}"
 
 
-def flags(status: str, low_volume: bool, total_actions: int | None = None) -> list[str]:
+def flags(low_volume: bool, total_actions: int | None = None) -> list[str]:
     """Data-quality labels shown next to a repo-week."""
     out = []
     if total_actions is not None and int(total_actions) == 0:
         out.append("No Activity")
     elif low_volume:
         out.append("Low Volume")
-    if status == "provisional":
-        out.append("Provisional")
     return out
 
 

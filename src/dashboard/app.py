@@ -66,7 +66,6 @@ st.markdown(
 
 # ---------------------------------------------------------------- week (URL parameter, then session, then newest)
 week_options = weeks_df["week_start"].tolist()
-final_by_week = weeks_df.set_index("week_start")["all_final"].to_dict()
 # Streamlit forgets a widget's state while the widget is not drawn (the Historical page has no week picker): keep a copy
 if "week" not in st.session_state and st.session_state.get("_week") in week_options:
     st.session_state["week"] = st.session_state["_week"]
@@ -87,7 +86,7 @@ if nav.title != "Historical":
     with pick:
         week = st.selectbox(
             "Week", week_options, key="week", label_visibility="collapsed",
-            format_func=lambda d: f"Week of {week_label(d)}, {d.year}" + ("" if final_by_week[d] else "  ·  Provisional"),
+            format_func=lambda d: f"Week of {week_label(d)}, {d.year}",
         )
     st.session_state["_week"] = week
     st.query_params["week"] = week.isoformat()

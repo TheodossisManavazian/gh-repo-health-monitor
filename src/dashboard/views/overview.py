@@ -51,8 +51,8 @@ shown = pd.DataFrame(
         "PR Response": [fmt_duration(v) if pd.notna(v) else "" for v in table["pr_median"]],
         "Issue Response": [fmt_duration(v) if pd.notna(v) else "" for v in table["issue_median"]],
         "Notes": [
-            ", ".join(flags(s, lv, t))
-            for s, lv, t in zip(table["status"], table["low_volume"], table["total_actions"], strict=True)
+            ", ".join(flags(lv, t))
+            for lv, t in zip(table["low_volume"], table["total_actions"], strict=True)
         ],
     }
 )

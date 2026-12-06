@@ -31,7 +31,7 @@ if row.empty:
     st.stop()
 row = row.iloc[0]
 
-labels = flags(row["status"], bool(row["low_volume"]), int(row["total_actions"]))
+labels = flags(bool(row["low_volume"]), int(row["total_actions"]))
 if row["top3_share"] == row["top3_share"] and int(row["active_contributors"]) <= 3:
     labels.append("3 or Fewer Contributors")
 if labels:

@@ -64,7 +64,7 @@ def _bars(x, y, color, hover, c, name="", pattern=None, offset=None, **kw) -> go
     return go.Bar(
         x=x, y=y, name=name, width=BAR_DAYS * 86400000, marker=dict(
             color=color, cornerradius=2,
-            # hatch lines in the surface color over a solid series-colored background (provisional weeks)
+            # hatch lines in the surface color over a solid series-colored background
             pattern=dict(shape=pattern, size=6, solidity=0.35, fgcolor=c["surface"], bgcolor=color),
         ),
         hovertemplate=hover + "<extra></extra>", **kw,
@@ -76,12 +76,12 @@ def _rgba(hex_color: str, alpha: float) -> str:
     return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})"
 
 
-def _area(centers, y, hover, status_final, c) -> go.Scatter:
-    """Line with a soft fill. A hollow marker means a provisional week (not fully covered by the data yet)."""
+def _area(centers, y, hover, c) -> go.Scatter:
+    """Line with a soft fill and a marker per week."""
     return go.Scatter(
         x=centers, y=y, mode="lines+markers", customdata=hover, hovertemplate="%{customdata}<extra></extra>",
         fill="tozeroy", fillcolor=_rgba(c["blue"], 0.14), line=dict(color=c["blue"], width=2),
-        marker=dict(size=9, color=[c["blue"] if f else c["surface"] for f in status_final],
+        marker=dict(size=9, color=c["blue"],
                     line=dict(color=c["blue"], width=2)),
     )
 
@@ -110,12 +110,11 @@ def _seq_scale(c: dict) -> list:
 def contributors_chart(df: pd.DataFrame, mode: str) -> go.Figure:
     c = PALETTE[mode]
     centers = df["week_start"] + pd.Timedelta(days=3.5)
-    status = df["status"].tolist()
     hover = [
-        f"Week of {week_label(w)}<br><b>{n}</b> Active Contributors<br>{t} Actions · {s.title()}"
-        for w, n, t, s in zip(df["week_start"], df["active_contributors"], df["total_actions"], status, strict=True)
+        f"Week of {week_label(w)}<br><b>{n}</b> Active Contributors<br>{t} Actions"
+        for w, n, t in zip(df["week_start"], df["active_contributors"], df["total_actions"], strict=True)
     ]
-    fig = go.Figure(_area(centers, df["active_contributors"], hover, [s != "provisional" for s in status], c))
+    fig = go.Figure(_area(centers, df["active_contributors"], hover, c))
     return _style(fig, c, df["week_start"], ytitle="Contributors")
 
 
@@ -235,16 +234,16 @@ def response_box_chart(times: pd.DataFrame, mode: str) -> go.Figure:
 
 
 def cohort_trend_chart(weeks_df: pd.DataFrame, mode: str) -> go.Figure:
-    """Human actions per week across the whole cohort. Hollow markers are provisional weeks."""
+    """Human actions per week across the whole cohort."""
     c = PALETTE[mode]
     df = weeks_df.sort_values("week_start").copy()
     df["week_start"] = pd.to_datetime(df["week_start"])
     centers = df["week_start"] + pd.Timedelta(days=3.5)
     hover = [
-        f"Week of {week_label(w)}<br><b>{int(t):,}</b> Actions<br>{int(a)} Active Repos" + ("" if f else " · Provisional")
-        for w, t, a, f in zip(df["week_start"], df["total_actions"], df["active_repos"], df["all_final"], strict=True)
+        f"Week of {week_label(w)}<br><b>{int(t):,}</b> Actions<br>{int(a)} Active Repos"
+        for w, t, a in zip(df["week_start"], df["total_actions"], df["active_repos"], strict=True)
     ]
-    fig = go.Figure(_area(centers, df["total_actions"], hover, df["all_final"].tolist(), c))
+    fig = go.Figure(_area(centers, df["total_actions"], hover, c))
     _style(fig, c, df["week_start"], height=300, ytitle="Actions")
     fig.update_xaxes(range=[(df["week_start"].min() - pd.Timedelta(days=4)).isoformat(),
                             (df["week_start"].max() + pd.Timedelta(days=11)).isoformat()])
@@ -401,7 +400,7 @@ def history_actions_chart(history: pd.DataFrame, mode: str) -> go.Figure:
         f"Through week of {week_label(w)}<br><b>{int(t):,}</b> Actions in Total<br>{int(a):,} This Week"
         for w, t, a in zip(history["week_start"], history["cumulative_actions"], history["actions"], strict=True)
     ]
-    fig = go.Figure(_area(centers, history["cumulative_actions"], hover, [True] * len(history), c))
+    fig = go.Figure(_area(centers, history["cumulative_actions"], hover, c))
     _style(fig, c, history["week_start"], height=300, ytitle="Actions")
     return fig
 
@@ -414,6 +413,6 @@ def history_contributors_chart(history: pd.DataFrame, mode: str) -> go.Figure:
         f"Week of {week_label(w)}<br><b>{int(n):,}</b> Contributors<br>{int(r):,} Active Repos"
         for w, n, r in zip(history["week_start"], history["contributors"], history["active_repos"], strict=True)
     ]
-    fig = go.Figure(_area(centers, history["contributors"], hover, [True] * len(history), c))
+    fig = go.Figure(_area(centers, history["contributors"], hover, c))
     _style(fig, c, history["week_start"], height=300, ytitle="Contributors")
     return fig
