@@ -9,7 +9,7 @@ Safe to run again: every write is an upsert of the full value.
 
 import argparse
 import sys
-from datetime import date
+from datetime import date, timedelta
 
 from pyspark.sql import functions as F
 
@@ -18,22 +18,38 @@ from src.common.events import EVENT_SCHEMA, input_paths, parse_events
 from src.common.pg import upsert
 from src.common.settings import load_settings
 from src.common.spark import build_spark
+from src.common.through import demo_cutoff
 
 
 def main(argv: list[str] | None = None) -> int:
     s = load_settings()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--start", type=date.fromisoformat, required=True, help="first UTC day, YYYY-MM-DD")
-    ap.add_argument("--end", type=date.fromisoformat, required=True, help="last UTC day (inclusive), YYYY-MM-DD")
+    ap.add_argument("--start", type=date.fromisoformat, help="first UTC day, YYYY-MM-DD")
+    ap.add_argument("--end", type=date.fromisoformat, help="last UTC day (inclusive), YYYY-MM-DD")
+    ap.add_argument(
+        "--demo-start", type=date.fromisoformat,
+        help="instead of --start/--end: every raw day before the Monday on or before this day (what `make demo-prep` runs)",
+    )
     ap.add_argument("--input-base", default=s.raw_uri, help="where the raw events live")
     ap.add_argument("--cohort", default=s.cohort_uri, help="cohort CSV with repo_id, repo_name")
     ap.add_argument("--dry-run", action="store_true", help="compute and print, do not write to Postgres")
     args = ap.parse_args(argv)
-    if args.end < args.start:
-        raise SystemExit("--end is before --start")
+    if not args.demo_start and not (args.start and args.end):
+        raise SystemExit("give --start and --end, or --demo-start")
 
     spark = build_spark("batch-metrics")
     try:
+        if args.demo_start:
+            from src.batch.compact import raw_day_files
+
+            base = args.input_base if args.input_base.endswith("/") else args.input_base + "/"
+            days = raw_day_files(spark, base)
+            args.start, args.end = (min(days) if days else None), demo_cutoff(args.demo_start) - timedelta(days=1)
+            if not args.start or args.end < args.start:
+                raise SystemExit(f"no raw days before {args.end + timedelta(days=1)}: pick a later --demo-start")
+            print(f"[batch] demo start {args.demo_start}: {args.start} .. {args.end}", flush=True)
+        if args.end < args.start:
+            raise SystemExit("--end is before --start")
         raw = spark.read.schema(EVENT_SCHEMA).json(input_paths(args.input_base, args.start, args.end))
         events = parse_events(raw).cache()
         cohort = (

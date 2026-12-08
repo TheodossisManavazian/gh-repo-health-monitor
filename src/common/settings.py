@@ -21,6 +21,7 @@ ENV_OVERRIDES = {
     "S3_RAW_PREFIX": "s3.raw_prefix",
     "S3_COMMITS_PREFIX": "s3.commits_prefix",
     "S3_CHECKPOINT_PREFIX": "s3.checkpoint_prefix",
+    "S3_EVENTS_PREFIX": "s3.events_prefix",
     "POSTGRES_HOST": "postgres.host",
     "POSTGRES_PORT": "postgres.port",
     "POSTGRES_DB": "postgres.db",
@@ -31,6 +32,9 @@ ENV_OVERRIDES = {
     "STREAM_LATENESS": "streaming.lateness",
     "RESPONSE_HORIZON_DAYS": "streaming.response_horizon_days",
     "KAFKA_BOOTSTRAP_SERVERS": "kafka.bootstrap_servers",
+    "REPLAY_INPUT_BASE": "replay.input_base",
+    "REPLAY_ANCHOR": "replay.anchor",
+    "REPLAY_SECONDS_PER_HOUR": "replay.seconds_per_hour",
 }
 
 _REF = re.compile(r"\$\{([^}]+)\}")
@@ -92,8 +96,10 @@ class Settings:
     s3_raw_prefix: str
     s3_commits_prefix: str
     s3_checkpoint_prefix: str
+    s3_events_prefix: str
     s3_cohort_key: str
     raw_uri: str
+    events_uri: str
     cohort_uri: str
     pg_host: str
     pg_port: int
@@ -120,6 +126,9 @@ class Settings:
     kafka_topic: str
     kafka_partitions: int
     replay_seconds_per_hour: float
+    replay_input_base: str
+    replay_anchor: str
+    replay_idle_seconds: float
 
     def s3a_uri(self, prefix: str = "") -> str:
         """s3a:// address Spark uses to reach the bucket."""
@@ -152,8 +161,10 @@ def load_settings(path: str | Path | None = None) -> Settings:
         s3_raw_prefix=c["s3"]["raw_prefix"],
         s3_commits_prefix=c["s3"]["commits_prefix"],
         s3_checkpoint_prefix=c["s3"]["checkpoint_prefix"],
+        s3_events_prefix=c["s3"]["events_prefix"],
         s3_cohort_key=c["s3"]["cohort_key"],
         raw_uri=c["s3"]["raw_uri"],
+        events_uri=c["s3"]["events_uri"],
         cohort_uri=c["s3"]["cohort_uri"],
         pg_host=c["postgres"]["host"],
         pg_port=int(c["postgres"]["port"]),
@@ -177,4 +188,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
         kafka_topic=c["kafka"]["topic"],
         kafka_partitions=int(c["kafka"]["partitions"]),
         replay_seconds_per_hour=float(c["replay"]["seconds_per_hour"]),
+        replay_input_base=c["replay"]["input_base"],
+        replay_anchor=str(c["replay"]["anchor"] or ""),
+        replay_idle_seconds=float(c["replay"]["idle_poll_seconds"]),
     )

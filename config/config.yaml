@@ -11,8 +11,10 @@ s3:
   raw_prefix: raw/
   commits_prefix: commits/
   checkpoint_prefix: checkpoints/
+  events_prefix: events/
   cohort_key: sample/repos.csv
   raw_uri: s3a://${s3.bucket}/${s3.raw_prefix}
+  events_uri: s3a://${s3.bucket}/${s3.events_prefix}
   cohort_uri: s3a://${s3.bucket}/${s3.cohort_key}
 
 postgres:
@@ -56,4 +58,10 @@ kafka:
 replay:
   # the replay producer publishes one simulated hour of events, then waits until this many real seconds have passed.
   # 0 = as fast as possible
-  seconds_per_hour: 5
+  seconds_per_hour: 0.357142857  # 60 seconds per simulated week (`make live SECONDS_PER_WEEK=N` overrides)
+  # where the producer reads the raw hourly files in --follow mode (the compose `producer` service)
+  input_base: ${s3.raw_uri}
+  # --follow: simulated time before this UTC date/time is published unpaced (catch-up), then paced. Empty = pace everything
+  anchor: ""
+  # --follow: seconds between checks for new hourly files once the producer has published everything available
+  idle_poll_seconds: 30

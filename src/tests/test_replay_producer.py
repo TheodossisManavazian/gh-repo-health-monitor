@@ -46,3 +46,30 @@ def test_value_is_the_original_line_and_bad_lines_are_counted():
     rows, bad = prepare_events([good + b"\n", b"", b"not json", b'{"id": "x"}'])
     assert rows == [(b"7", good)]
     assert bad == 2
+
+
+def test_parse_anchor_accepts_dates_and_datetimes():
+    from src.replay.producer import parse_anchor
+
+    assert parse_anchor("") is None
+    assert parse_anchor("2023-10-23") == datetime(2023, 10, 23, tzinfo=UTC)
+    assert parse_anchor("2023-10-23T12:00") == datetime(2023, 10, 23, 12, tzinfo=UTC)
+
+
+def test_pending_hours_skips_what_was_published():
+    from src.replay.producer import pending_hours
+
+    avail = [(datetime(2023, 10, 23, h, tzinfo=UTC), f"f{h}") for h in range(4)]
+    assert pending_hours(avail, None) == avail
+    assert [p for _, p in pending_hours(avail, datetime(2023, 10, 23, 1, tzinfo=UTC))] == ["f2", "f3"]
+    assert pending_hours(avail, datetime(2023, 10, 23, 3, tzinfo=UTC)) == []
+
+
+def test_follow_status():
+    from src.replay.producer import follow_status
+
+    anchor = datetime(2023, 10, 23, tzinfo=UTC)
+    assert follow_status(datetime(2023, 10, 20, tzinfo=UTC), anchor, True) == "catching_up"
+    assert follow_status(datetime(2023, 10, 23, tzinfo=UTC), anchor, True) == "running"
+    assert follow_status(datetime(2023, 10, 25, tzinfo=UTC), anchor, False) == "caught_up"
+    assert follow_status(datetime(2023, 10, 25, tzinfo=UTC), None, True) == "running"

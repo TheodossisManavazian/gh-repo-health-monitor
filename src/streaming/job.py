@@ -1,8 +1,7 @@
 """Spark Structured Streaming app (Milestone 2): simulated streaming over the raw GH Archive files.
 
-    make stream-local ARGS="--once"      # sample data, local checkpoints, process everything then stop
-    make stream                          # S3 raw/ and S3 checkpoints, runs until stopped
-    make stream-kafka-local              # reads the Kafka topic filled by `make replay-local` instead of files
+    make live START=2023-10-23           # runs this with --source kafka as the `consumer` compose service
+    spark-submit src/streaming/job.py --once     # reads the raw files directly, process everything then stop
 
 Replays the hourly files under raw/ one per micro-batch (oldest first, as far as file times allow) and keeps the
 three indicators up to date in Postgres. Values are provisional until their week closes. Three queries share one

@@ -56,8 +56,8 @@ RUN chmod 644 /opt/spark/jars/hadoop-aws-*.jar /opt/spark/jars/bundle-*.jar /opt
 COPY requirements-spark.txt requirements-dev.txt /tmp/
 RUN pip install --no-cache-dir -r /tmp/requirements-spark.txt -r /tmp/requirements-dev.txt
 
-RUN useradd --create-home --uid 185 spark && mkdir -p /app /checkpoints /tmp/spark-logs /tmp/spark-work \
-    && chown -R spark:spark /app /checkpoints /tmp/spark-logs /tmp/spark-work
+RUN useradd --create-home --uid 185 spark && mkdir -p /app /checkpoints /events /tmp/spark-logs /tmp/spark-work \
+    && chown -R spark:spark /app /checkpoints /events /tmp/spark-logs /tmp/spark-work
 WORKDIR /app
 USER spark
 ENTRYPOINT ["tini", "--"]

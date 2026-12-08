@@ -88,6 +88,43 @@ def weekly_activity(
     )
 
 
+ITEM_KEY = ["repo_id", "item_type", "item_number"]
+
+
+def first_responses(events: DataFrame, opened_from=None, opened_before=None) -> DataFrame:
+    """One row per issue or PR whose opening event is in [opened_from, opened_before) (either bound may be None).
+
+    Columns: repo_id, item_type, item_number, opened_at, item_author, first_response_at, response_s. The first response
+    is the earliest comment, review or inline review comment by someone who is neither the item's author nor a bot
+    (NULL, with response_s NULL, when there is none). The one place this rule lives, used by the weekly and lifetime
+    metrics alike.
+    """
+    opened = (
+        events.filter(F.col("event_type").isin("PullRequestEvent", "IssuesEvent"))
+        .groupBy(*ITEM_KEY)
+        .agg(F.min("action_at").alias("opened_at"), F.max("item_author_login").alias("item_author"))
+    )
+    if opened_from is not None:
+        opened = opened.filter(F.col("opened_at") >= opened_from)
+    if opened_before is not None:
+        opened = opened.filter(F.col("opened_at") < opened_before)
+    replies = events.filter(
+        F.col("event_type").isin("IssueCommentEvent", "PullRequestReviewEvent", "PullRequestReviewCommentEvent")
+        & ~F.col("is_bot")
+    ).select(*ITEM_KEY, F.col("actor_login").alias("replier"), F.col("action_at").alias("reply_at"))
+
+    first_reply = (
+        opened.join(replies, ITEM_KEY)
+        .filter(F.lower(F.col("replier")) != F.lower(F.col("item_author")))
+        .filter(F.col("reply_at") >= F.col("opened_at"))
+        .groupBy(*ITEM_KEY)
+        .agg(F.min("reply_at").alias("first_response_at"))
+    )
+    return opened.join(first_reply, ITEM_KEY, "left").withColumn(
+        "response_s", F.unix_timestamp("first_response_at") - F.unix_timestamp("opened_at")
+    )
+
+
 def response_metrics(events: DataFrame, start: date, end: date) -> DataFrame:
     """Indicator 3 per (repo, week the items were opened, item type).
 
@@ -101,31 +138,9 @@ def response_metrics(events: DataFrame, start: date, end: date) -> DataFrame:
     answered_within_7d_frac is taken over items with at least 7 days of follow-up only.
     """
     start_ts, end_ts = _midnight(start), _midnight(end + timedelta(days=1))
-    key = ["repo_id", "item_type", "item_number"]
-
-    opened = (
-        events.filter(F.col("event_type").isin("PullRequestEvent", "IssuesEvent"))
-        .groupBy(*key)
-        .agg(F.min("action_at").alias("opened_at"), F.max("item_author_login").alias("item_author"))
-        .filter((F.col("opened_at") >= start_ts) & (F.col("opened_at") < end_ts))
-    )
-    replies = events.filter(
-        F.col("event_type").isin("IssueCommentEvent", "PullRequestReviewEvent", "PullRequestReviewCommentEvent")
-        & ~F.col("is_bot")
-    ).select(*key, F.col("actor_login").alias("replier"), F.col("action_at").alias("reply_at"))
-
-    first_reply = (
-        opened.join(replies, key)
-        .filter(F.lower(F.col("replier")) != F.lower(F.col("item_author")))
-        .filter(F.col("reply_at") >= F.col("opened_at"))
-        .groupBy(*key)
-        .agg(F.min("reply_at").alias("first_response_at"))
-    )
-
     items = (
-        opened.join(first_reply, key, "left")
+        first_responses(events, start_ts, end_ts)
         .withColumn("week_start", _week_start(F.col("opened_at")))
-        .withColumn("response_s", F.unix_timestamp("first_response_at") - F.unix_timestamp("opened_at"))
         .withColumn("eligible", (F.unix_timestamp(end_ts) - F.unix_timestamp("opened_at")) >= SEVEN_DAYS_S)
         .withColumn("answered", F.col("first_response_at").isNotNull())
     )
@@ -167,3 +182,179 @@ def response_metrics(events: DataFrame, start: date, end: date) -> DataFrame:
             .alias("status"),
         )
     )
+
+
+# ---- Lifetime aggregates (Historical page) ----
+#
+# The state is two small tables that grow as weeks finish, so a run only reads the newest events:
+#   actor_weeks  (repo_id, actor_login, week_start, actions)   human actions per repo, person and UTC week
+#   items        (repo_id, item_type, item_number, opened_at, item_author, first_response_at)
+# Everything on the page is derived from those two. `repo_lifetime(events)` computes the state from scratch and is the
+# answer key the incremental path (`merge_actor_weeks`, `merge_items`, one window of events at a time) must equal.
+
+ACTOR_WEEKS_SCHEMA = "repo_id long, actor_login string, week_start date, actions long"
+ITEMS_SCHEMA = (
+    "repo_id long, item_type string, item_number long, opened_at timestamp, item_author string, "
+    "first_response_at timestamp"
+)
+ACTOR_WEEKS_SCHEMA_COLUMNS = ["repo_id", "actor_login", "week_start", "actions"]
+ITEMS_SCHEMA_COLUMNS = ["repo_id", "item_type", "item_number", "opened_at", "item_author", "first_response_at"]
+ACTOR_WEEK_KEY = ["repo_id", "actor_login", "week_start"]
+
+
+def empty_actor_weeks(spark: SparkSession) -> DataFrame:
+    return spark.createDataFrame([], ACTOR_WEEKS_SCHEMA)
+
+
+def empty_items(spark: SparkSession) -> DataFrame:
+    return spark.createDataFrame([], ITEMS_SCHEMA)
+
+
+def actor_week_counts(events: DataFrame) -> DataFrame:
+    """Human actions per (repo, person, UTC week) in `events`."""
+    return (
+        events.filter(~F.col("is_bot") & F.col("actor_login").isNotNull())
+        .groupBy("repo_id", "actor_login", _week_start(F.col("action_at")).alias("week_start"))
+        .agg(F.count(F.lit(1)).alias("actions"))
+    )
+
+
+def merge_actor_weeks(state: DataFrame, delta: DataFrame) -> DataFrame:
+    """The state after adding one window of counts. Counts of the same key add up."""
+    return state.unionByName(delta).groupBy(*ACTOR_WEEK_KEY).agg(F.sum("actions").alias("actions"))
+
+
+def merge_items(state: DataFrame, window: DataFrame) -> DataFrame:
+    """Full updated rows for every item the window touches: opened in it, or replied to in it.
+
+    An item opened in the window enters the state. A reply updates the item's first response (the earliest
+    non-bot reply by someone other than the author, not before the item was opened), also when the item was opened
+    in an earlier window. Replies to items we never saw opened are ignored, as in the batch rule.
+    """
+    opens = (
+        window.filter(F.col("event_type").isin("PullRequestEvent", "IssuesEvent"))
+        .groupBy(*ITEM_KEY)
+        .agg(F.min("action_at").alias("opened_at"), F.max("item_author_login").alias("item_author"))
+        .withColumn("first_response_at", F.lit(None).cast("timestamp"))
+        .select(*ITEMS_SCHEMA_COLUMNS)
+    )
+    replies = window.filter(
+        F.col("event_type").isin("IssueCommentEvent", "PullRequestReviewEvent", "PullRequestReviewCommentEvent")
+        & ~F.col("is_bot")
+    ).select(*ITEM_KEY, F.col("actor_login").alias("replier"), F.col("action_at").alias("reply_at"))
+    touched = opens.select(*ITEM_KEY).unionByName(replies.select(*ITEM_KEY)).distinct()
+    known = (
+        state.join(touched, ITEM_KEY, "left_semi")
+        .unionByName(opens)
+        .groupBy(*ITEM_KEY)
+        .agg(
+            F.min("opened_at").alias("opened_at"),
+            F.max("item_author").alias("item_author"),
+            F.min("first_response_at").alias("first_response_at"),
+        )
+    )
+    first_new = (
+        known.join(replies, ITEM_KEY)
+        .filter(F.lower(F.col("replier")) != F.lower(F.col("item_author")))
+        .filter(F.col("reply_at") >= F.col("opened_at"))
+        .groupBy(*ITEM_KEY)
+        .agg(F.min("reply_at").alias("new_response_at"))
+    )
+    return (
+        known.join(first_new, ITEM_KEY, "left")
+        .withColumn("first_response_at", F.least("first_response_at", "new_response_at"))  # least() skips nulls
+        .select(*ITEMS_SCHEMA_COLUMNS)
+    )
+
+
+def week_totals_from_state(actor_weeks: DataFrame) -> DataFrame:
+    """Per UTC week across the whole cohort: human actions, unique contributors and repos with activity."""
+    return actor_weeks.groupBy("week_start").agg(
+        F.sum("actions").alias("actions"),
+        F.countDistinct("actor_login").alias("contributors"),
+        F.countDistinct("repo_id").alias("active_repos"),
+    )
+
+
+def cohort_totals_from_state(actor_weeks: DataFrame) -> DataFrame:
+    """One row: human actions, unique contributors and active repos over everything in the state."""
+    return actor_weeks.agg(
+        F.sum("actions").alias("actions"),
+        F.countDistinct("actor_login").alias("contributors"),
+        F.countDistinct("repo_id").alias("repos"),
+    )
+
+
+def lifetime_from_state(actor_weeks: DataFrame, items: DataFrame) -> DataFrame:
+    """One row per repo with human activity, over everything in the state.
+
+    contributors: distinct humans over the whole period (a person active in several weeks counts once).
+    top3_share: actions by the three most active humans over the whole period / all actions.
+    active_weeks: weeks with at least one human action. peak: most contributors in any single week.
+    pr_median / issue_median: median seconds to first human response over answered items (same rule as weekly).
+    """
+    per_actor = actor_weeks.groupBy("repo_id", "actor_login").agg(F.sum("actions").alias("n"))
+    rank = Window.partitionBy("repo_id").orderBy(F.col("n").desc(), F.col("actor_login").asc())
+    life = (
+        per_actor.withColumn("rk", F.row_number().over(rank))
+        .groupBy("repo_id")
+        .agg(
+            F.sum("n").alias("actions"),
+            F.count(F.lit(1)).alias("contributors"),
+            F.sum(F.when(F.col("rk") <= 3, F.col("n")).otherwise(0)).alias("top3_actions"),
+        )
+    )
+    weekly = (
+        actor_weeks.groupBy("repo_id", "week_start")
+        .agg(F.count(F.lit(1)).alias("c"))
+        .groupBy("repo_id")
+        .agg(F.count(F.lit(1)).alias("active_weeks"), F.max("c").alias("peak"))
+    )
+    medians = (
+        items.filter(F.col("first_response_at").isNotNull())
+        .withColumn("response_s", F.unix_timestamp("first_response_at") - F.unix_timestamp("opened_at"))
+        .groupBy("repo_id")
+        .agg(
+            F.expr("percentile(CASE WHEN item_type = 'pr' THEN response_s END, 0.5)").alias("pr_median"),
+            F.expr("percentile(CASE WHEN item_type = 'issue' THEN response_s END, 0.5)").alias("issue_median"),
+        )
+    )
+    return (
+        life.join(weekly, "repo_id")
+        .join(medians, "repo_id", "left")
+        .select(
+            "repo_id",
+            F.col("actions").cast("int").alias("actions"),
+            F.col("contributors").cast("int").alias("contributors"),
+            (F.col("top3_actions") / F.col("actions")).alias("top3_share"),
+            F.col("active_weeks").cast("int").alias("active_weeks"),
+            F.col("peak").cast("int").alias("peak"),
+            F.col("pr_median"),
+            F.col("issue_median"),
+        )
+    )
+
+
+# ---- The same aggregates from the events directly (full recompute, the answer key) ----
+
+
+def _before(events: DataFrame, through: date | None) -> DataFrame:
+    return events if through is None else events.filter(F.col("action_at") < _midnight(through))
+
+
+def _items_from_events(events: DataFrame) -> DataFrame:
+    return first_responses(events).select(*ITEMS_SCHEMA_COLUMNS)
+
+
+def cohort_week_totals(events: DataFrame, through: date | None = None) -> DataFrame:
+    return week_totals_from_state(actor_week_counts(_before(events, through)))
+
+
+def cohort_totals(events: DataFrame, through: date | None = None) -> DataFrame:
+    return cohort_totals_from_state(actor_week_counts(_before(events, through)))
+
+
+def repo_lifetime(events: DataFrame, through: date | None = None) -> DataFrame:
+    """One row per repo with human activity, over all events before `through` (None = all)."""
+    events = _before(events, through)
+    return lifetime_from_state(actor_week_counts(events), _items_from_events(events))

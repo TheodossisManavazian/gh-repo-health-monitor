@@ -79,6 +79,12 @@ h2, h3, h4 { font-family: var(--display); letter-spacing: 0; font-weight: 600; }
 [data-baseweb="select"] > div, [data-testid="stTextInput"] input { border-radius: 2px; background: var(--sheet); border-color: var(--line); }
 [data-testid="stSegmentedControl"] button { border-radius: 2px; font-family: var(--display); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
 [data-testid="stAlert"] { border-radius: 3px; }
+.st-key-repo_view [data-testid="stSegmentedControl"] { width: 100%; }
+.st-key-repo_view [data-testid="stSegmentedControl"] button {
+  flex: 1; min-height: 3rem; font-size: 1.05rem; letter-spacing: .08em; border: 1px solid var(--spruce); color: var(--spruce); background: transparent;
+}
+.st-key-repo_view [data-testid="stSegmentedControl"] button:hover { background: rgba(18,56,43,.1); }
+.st-key-repo_view [data-testid="stSegmentedControl"] button[data-testid="stBaseButton-segmented_controlActive"] { background: var(--spruce); color: var(--lichen); }
 
 /* ---------------------------------------------------------------- top-3 share ruler (signature) */
 .gauge { margin: .2rem 0 .4rem; max-width: 560px; }
