@@ -34,6 +34,7 @@ ENV_OVERRIDES = {
     "KAFKA_BOOTSTRAP_SERVERS": "kafka.bootstrap_servers",
     "REPLAY_INPUT_BASE": "replay.input_base",
     "REPLAY_ANCHOR": "replay.anchor",
+    "REPLAY_END": "replay.end",
     "REPLAY_SECONDS_PER_HOUR": "replay.seconds_per_hour",
 }
 
@@ -128,6 +129,7 @@ class Settings:
     replay_seconds_per_hour: float
     replay_input_base: str
     replay_anchor: str
+    replay_end: str
     replay_idle_seconds: float
 
     def s3a_uri(self, prefix: str = "") -> str:
@@ -190,5 +192,6 @@ def load_settings(path: str | Path | None = None) -> Settings:
         replay_seconds_per_hour=float(c["replay"]["seconds_per_hour"]),
         replay_input_base=c["replay"]["input_base"],
         replay_anchor=str(c["replay"]["anchor"] or ""),
+        replay_end=str(c["replay"]["end"] or ""),
         replay_idle_seconds=float(c["replay"]["idle_poll_seconds"]),
     )

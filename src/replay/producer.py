@@ -146,8 +146,10 @@ CREATE TABLE IF NOT EXISTS replay_state (
     anchor           TIMESTAMPTZ,
     status           TEXT        NOT NULL CHECK (status IN ('catching_up', 'running', 'caught_up')),
     seconds_per_hour NUMERIC     NOT NULL,
-    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
-)
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    history_before   DATE
+);
+ALTER TABLE replay_state ADD COLUMN IF NOT EXISTS history_before DATE
 """
 
 
@@ -214,7 +216,7 @@ def follow(args, s, base: str) -> int:
 
     try:
         while True:
-            todo = pending_hours(select_hours(list_files(base), None, None), last_done)
+            todo = pending_hours(select_hours(list_files(base), None, args.end), last_done)
             if not todo:
                 time.sleep(s.replay_idle_seconds)
                 continue
@@ -243,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--input-base", default=s.replay_input_base, help="where the raw hourly files live (s3a://... or file:///...)")
     ap.add_argument("--start", type=date.fromisoformat, help="first UTC day to replay (default: earliest file)")
-    ap.add_argument("--end", type=date.fromisoformat, help="last UTC day to replay (default: latest file)")
+    ap.add_argument("--end", type=date.fromisoformat, default=s.replay_end or None, help="last UTC day to replay (default: REPLAY_END, else latest file)")
     ap.add_argument("--seconds-per-hour", type=float, default=s.replay_seconds_per_hour, help="real seconds per simulated hour, 0 = no pacing")
     ap.add_argument("--topic", default=s.kafka_topic)
     ap.add_argument("--bootstrap-servers", default=s.kafka_bootstrap_servers)

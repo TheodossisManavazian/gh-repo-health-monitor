@@ -29,6 +29,13 @@ x-job-env: &job-env
   SPARK_MASTER_URL: spark://spark-master:7077
   KAFKA_BOOTSTRAP_SERVERS: kafka:9092
 
+# For Spark jobs that outlive short-lived credentials: with ~/.aws mounted, the Java S3 client gets them from
+# src/common/aws_process.py, which can read an `aws login` session.
+x-s3-login-env: &s3-login-env
+  AWS_CONFIG_FILE: /app/config/aws-process.ini
+  AWS_SHARED_CREDENTIALS_FILE: /dev/null
+  HOST_AWS_PROFILE: ${AWS_PROFILE:-}
+
 services:
   # Single-node Kafka (KRaft, no ZooKeeper). Not published to the host: the replay producer and Spark reach it over the
   # Docker network. Inspect it with `docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list`.
@@ -132,9 +139,10 @@ services:
     command: ["python3", "-m", "src.replay.producer", "--follow"]
     environment:
       <<: *job-env
-      AWS_PROFILE: ${AWS_PROFILE:-}
+      AWS_PROFILE:  # passed through only when set on the host: an empty value breaks boto3
       REPLAY_INPUT_BASE: ${REPLAY_INPUT_BASE:-file:///data/sample/raw/}
       REPLAY_ANCHOR: ${REPLAY_ANCHOR:-}
+      REPLAY_END: ${REPLAY_END:-}
       REPLAY_SECONDS_PER_HOUR: ${REPLAY_SECONDS_PER_HOUR:-}
     volumes:
       - ./src:/app/src:ro
@@ -158,13 +166,14 @@ services:
       - --checkpoint-base=file:///checkpoints/kafka/
       - --cohort=${LIVE_COHORT:-file:///data/sample/repos.csv}
     environment:
-      <<: *job-env
+      <<: [*job-env, *s3-login-env]
       SPARK_MASTER_URL: local[*]
     volumes:
       - ./src:/app/src:ro
       - ./config:/app/config:ro
       - ./data:/data:ro
       - checkpoints:/checkpoints
+      - ${HOME}/.aws:/home/spark/.aws
 
   # Lifetime aggregates for the Historical page. A light watcher: when the dashboard's set of finished weeks changes it
   # starts one spark-submit of src/batch/lifetime.py: it compacts new raw days to Parquet, adds the newest events to the state
@@ -186,13 +195,15 @@ services:
       - --events-base=${LIVE_EVENTS_BASE:-file:///events/}
       - --poll-seconds=2
     environment:
-      <<: *job-env
+      <<: [*job-env, *s3-login-env]
       SPARK_MASTER_URL: local[*]
+      REPLAY_END: ${REPLAY_END:-}
     volumes:
       - ./src:/app/src:ro
       - ./config:/app/config:ro
       - ./data:/data:ro
       - events:/events  # the Parquet events layer (a cache of raw/, safe to delete)
+      - ${HOME}/.aws:/home/spark/.aws  # for s3a:// inputs: boto3 refreshes the host's AWS login
 
   dashboard:
     build:

@@ -125,7 +125,7 @@ make demo-prep START=<YYYY-MM-DD>
 make live START=<YYYY-MM-DD>
 ```
 
-`LIVE_EVENTS_BASE` (default: the `events` Docker volume) also has to match if you change it. The prep fetches short-lived AWS credentials that expire after about 15 minutes, so run it again if a long first compaction fails. It resumes.
+Add `END=<YYYY-MM-DD>` to both `make demo-prep` and `make live` to stop the replay after that day. `LIVE_EVENTS_BASE` (default: the `events` Docker volume) also has to match if you change it. The prep, consumer and lifetime watcher renew their own credentials from `~/.aws` (`src/common/aws_process.py`). Compaction resumes a week at a time if the prep is run again.
 
 ### During the Demo
 

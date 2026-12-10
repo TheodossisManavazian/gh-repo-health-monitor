@@ -130,5 +130,6 @@ CREATE TABLE IF NOT EXISTS replay_state (
     anchor           TIMESTAMPTZ,
     status           TEXT        NOT NULL CHECK (status IN ('catching_up', 'running', 'caught_up')),
     seconds_per_hour NUMERIC     NOT NULL,
-    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    history_before   DATE                  -- set by demo-prep: weeks before this are batch-loaded, the stream leaves them alone
 );
