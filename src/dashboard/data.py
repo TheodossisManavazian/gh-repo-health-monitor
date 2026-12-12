@@ -93,15 +93,18 @@ def repo_options(week) -> pd.DataFrame:
 
 @st.cache_data(ttl=30)
 def overview(week) -> pd.DataFrame:
-    """One row per repo for one week: indicators 1 and 2, plus first-response medians for PRs and issues."""
+    """One row per repo for one week: indicators 1 and 2, plus first-response medians for PRs and issues.
+    A repo with no row that week had no human activity (the stream only writes repos it saw events for, the batch job
+    writes zeros): it is listed as a quiet repo either way."""
     return _query(
         """
         select r.repo_id, r.repo_name,
-               m.active_contributors, m.total_actions, m.top3_share, m.low_volume, m.status,
+               coalesce(m.active_contributors, 0) as active_contributors, coalesce(m.total_actions, 0) as total_actions,
+               m.top3_share, coalesce(m.low_volume, true) as low_volume, coalesce(m.status, 'final') as status,
                pr.items_opened as pr_items, pr.median_response_seconds as pr_median,
                iss.items_opened as issue_items, iss.median_response_seconds as issue_median
         from repos r
-        join repo_week_metrics m on m.repo_id = r.repo_id and m.week_start = :week
+        left join repo_week_metrics m on m.repo_id = r.repo_id and m.week_start = :week
         left join repo_response_metrics pr on pr.repo_id = r.repo_id and pr.week_start = :week and pr.item_type = 'pr'
         left join repo_response_metrics iss on iss.repo_id = r.repo_id and iss.week_start = :week and iss.item_type = 'issue'
         order by m.total_actions desc, r.repo_name

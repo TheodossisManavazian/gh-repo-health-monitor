@@ -11,7 +11,9 @@ Restarting with the same checkpoint resumes where the last run stopped. All writ
 
 import argparse
 import sys
+from datetime import date
 
+import psycopg
 from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
 
@@ -41,7 +43,23 @@ def _status(is_final):
     return F.when(is_final, "final").otherwise("provisional")
 
 
-def write_activity(low_volume_min: int):
+def history_before(conninfo: str) -> date | None:
+    """First week the stream owns when demo-prep batch-loaded everything earlier, else None."""
+    try:
+        with psycopg.connect(conninfo) as conn:
+            row = conn.execute("SELECT history_before FROM replay_state WHERE id = 1").fetchone()
+    except (psycopg.errors.UndefinedTable, psycopg.errors.UndefinedColumn):
+        return None
+    return row[0] if row else None
+
+
+def owned_weeks(out: DataFrame, floor: date | None) -> DataFrame:
+    """Drop rows for weeks before `floor`. The stream never saw those weeks whole, so its totals for them (built from
+    the few late-dated events that reach it) would overwrite the batch values with far smaller ones."""
+    return out if floor is None else out.filter(F.col("week_start") >= F.lit(floor))
+
+
+def write_activity(low_volume_min: int, floor: date | None = None):
     def sink(batch: DataFrame, batch_id: int) -> None:
         batch = latest_per_key(batch, ["repo_id", "week_start"]).persist()
         try:
@@ -55,7 +73,7 @@ def write_activity(low_volume_min: int):
                 (F.col("total_actions") < low_volume_min).alias("low_volume"),
                 _status(F.col("is_final")).alias("status"),
             )
-            n = upsert(out, "repo_week_metrics", ["repo_id", "week_start"], True)
+            n = upsert(owned_weeks(out, floor), "repo_week_metrics", ["repo_id", "week_start"], True)
             print(f"[activity] batch {batch_id}: {n} repo-week rows", flush=True)
         finally:
             batch.unpersist()
@@ -63,7 +81,14 @@ def write_activity(low_volume_min: int):
     return sink
 
 
-def write_responses(batch: DataFrame, batch_id: int) -> None:
+def write_responses(floor: date | None = None):
+    def sink(batch: DataFrame, batch_id: int) -> None:
+        _write_responses(batch, batch_id, floor)
+
+    return sink
+
+
+def _write_responses(batch: DataFrame, batch_id: int, floor: date | None) -> None:
     keys = ["repo_id", "week_start", "item_type"]
     batch = latest_per_key(batch, keys).persist()
     try:
@@ -83,7 +108,7 @@ def write_responses(batch: DataFrame, batch_id: int) -> None:
             ),
             _status(F.col("is_final")).alias("status"),
         )
-        n = upsert(out, "repo_response_metrics", ["repo_id", "week_start", "item_type"], True)
+        n = upsert(owned_weeks(out, floor), "repo_response_metrics", ["repo_id", "week_start", "item_type"], True)
         print(f"[responses] batch {batch_id}: {n} repo-week rows", flush=True)
     finally:
         batch.unpersist()
@@ -182,11 +207,15 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
 
+    floor = history_before(s.psycopg_conninfo)
+    if floor:
+        print(f"[stream] weeks before {floor} were batch-loaded and are left alone", flush=True)
+
     trigger = {"availableNow": True} if args.once else {"processingTime": f"{args.trigger_seconds} seconds"}
     queries = [
-        activity.writeStream.queryName("activity").foreachBatch(write_activity(s.low_volume_min_actions))
+        activity.writeStream.queryName("activity").foreachBatch(write_activity(s.low_volume_min_actions, floor))
         .option("checkpointLocation", ckpt + "activity").trigger(**trigger).start(),
-        responses.writeStream.queryName("responses").foreachBatch(write_responses)
+        responses.writeStream.queryName("responses").foreachBatch(write_responses(floor))
         .option("checkpointLocation", ckpt + "responses").trigger(**trigger).start(),
     ]
     if not args.no_events:

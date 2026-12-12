@@ -13,7 +13,7 @@ RUN := $(COMPOSE) run --rm spark-app
 SUBMIT := /opt/spark/bin/spark-submit
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs ps psql reset-db ingest batch lifetime demo-prep live live-down live-logs live-reset compare test lint
+.PHONY: help up down logs ps psql reset-db ingest batch lifetime demo-prep live live-down live-logs live-watch live-reset compare test lint
 
 help: ## Show this list
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
@@ -51,9 +51,11 @@ REPLAY_INPUT_BASE ?= file:///data/sample/raw/
 LIVE_COHORT ?= file:///data/sample/repos.csv
 LIVE_EVENTS_BASE ?= file:///events/
 
-# AWS credentials are only fetched when one of the paths is on S3, so the local sample data needs no AWS login.
+# The Spark steps read S3 through the host's AWS login and renew credentials themselves (src/common/aws_process.py).
+# With local paths the login is never used.
 PREP_RUN = $(COMPOSE) run --rm --no-deps -e SPARK_MASTER_URL='local[*]' spark-app
-PREP_ENV = $(if $(findstring s3a://,$(REPLAY_INPUT_BASE)$(LIVE_COHORT)$(LIVE_EVENTS_BASE)),$(AWS_ENV),true)
+PREP_SPARK = $(COMPOSE) run --rm --no-deps -v $(HOME)/.aws:/home/spark/.aws -e AWS_CONFIG_FILE=/app/config/aws-process.ini \
+	-e AWS_SHARED_CREDENTIALS_FILE=/dev/null -e HOST_AWS_PROFILE="$$AWS_PROFILE" -e REPLAY_END='$(END)' -e SPARK_MASTER_URL='local[*]' spark-app
 
 # Everything before the demo's first Monday is loaded ahead of time, so the dashboard has data at once and the stream
 # only handles the weeks after it. Three steps, all in local Spark mode against the same inputs as the live services:
@@ -63,14 +65,14 @@ PREP_ENV = $(if $(findstring s3a://,$(REPLAY_INPUT_BASE)$(LIVE_COHORT)$(LIVE_EVE
 #   3. replay seed -> tells the producer to resume at that Monday instead of the first raw file
 demo-prep: ## Load history before a demo. Usage: make demo-prep START=2023-10-23 (after live-reset, before `make live START=...`). Local sample data by default, S3 when REPLAY_INPUT_BASE etc. are s3a://
 	@test -n "$(START)" || { echo "Usage: make demo-prep START=YYYY-MM-DD"; exit 2; }
-	$(PREP_ENV) && $(PREP_RUN) $(SUBMIT) src/batch/job.py --demo-start $(START) --input-base=$(REPLAY_INPUT_BASE) --cohort=$(LIVE_COHORT)
-	$(PREP_ENV) && $(PREP_RUN) $(SUBMIT) src/batch/lifetime.py --demo-start $(START) --compact-all --input-base=$(REPLAY_INPUT_BASE) --cohort=$(LIVE_COHORT) --events-base=$(LIVE_EVENTS_BASE)
+	$(PREP_SPARK) $(SUBMIT) src/batch/job.py --demo-start $(START) --input-base=$(REPLAY_INPUT_BASE) --cohort=$(LIVE_COHORT)
+	$(PREP_SPARK) $(SUBMIT) src/batch/lifetime.py --demo-start $(START) --compact-all --input-base=$(REPLAY_INPUT_BASE) --cohort=$(LIVE_COHORT) --events-base=$(LIVE_EVENTS_BASE)
 	$(PREP_RUN) python3 -m src.replay.seed --start $(START)
 
 # Always-on simulated live feed. START is the simulated "today": everything before it loads at once, then time advances
 # at replay.seconds_per_hour. Reads data/sample by default. For S3: REPLAY_INPUT_BASE=s3a://.../raw/ LIVE_COHORT=s3a://.../repos.csv
-live: ## Start the always-on producer + consumer. Usage: make live START=2023-10-23 [SECONDS_PER_WEEK=20] (resumes where it stopped; SECONDS_PER_HOUR also works)
-	REPLAY_ANCHOR='$(START)' REPLAY_SECONDS_PER_HOUR='$(if $(SECONDS_PER_WEEK),$(shell awk 'BEGIN{print $(SECONDS_PER_WEEK)/168}'),$(SECONDS_PER_HOUR))' $(COMPOSE) --profile live up -d --no-deps producer consumer lifetime
+live: ## Start the always-on producer + consumer. Usage: make live START=2023-10-23 [END=2023-04-30] [SECONDS_PER_WEEK=20] (resumes where it stopped; SECONDS_PER_HOUR also works)
+	REPLAY_END='$(END)' REPLAY_ANCHOR='$(START)' REPLAY_SECONDS_PER_HOUR='$(if $(SECONDS_PER_WEEK),$(shell awk 'BEGIN{print $(SECONDS_PER_WEEK)/168}'),$(SECONDS_PER_HOUR))' $(COMPOSE) --profile live up -d --no-deps producer consumer lifetime
 	@echo "Producer and consumer running. Follow with: make live-logs   Dashboard: http://localhost:8501"
 
 live-down: ## Stop the always-on producer + consumer (progress is kept; `make live` resumes)
@@ -78,6 +80,9 @@ live-down: ## Stop the always-on producer + consumer (progress is kept; `make li
 
 live-logs: ## Follow the producer and consumer logs
 	$(COMPOSE) --profile live logs -f --tail=50 producer consumer lifetime
+
+live-watch: ## Quiet progress view for a demo: one producer line per simulated day, and the lifetime job's week-finished lines
+	$(COMPOSE) --profile live logs -f --no-log-prefix --tail=0 producer lifetime | grep --line-buffered -E '00:00 UTC|caught_up|cutoff is now|window|written|Traceback|Error'
 
 live-reset: live-down ## Start the live feed over: stop it, clear Kafka, the checkpoint, the replay position and all metrics in Postgres
 	-$(COMPOSE) exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --delete --topic gh-events

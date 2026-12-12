@@ -63,5 +63,7 @@ replay:
   input_base: ${s3.raw_uri}
   # --follow: simulated time before this UTC date/time is published unpaced (catch-up), then paced. Empty = pace everything
   anchor: ""
+  # last UTC day to replay and to count on the Historical page. Empty = everything available (`make live END=YYYY-MM-DD`)
+  end: ""
   # --follow: seconds between checks for new hourly files once the producer has published everything available
   idle_poll_seconds: 30

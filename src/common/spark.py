@@ -35,4 +35,10 @@ def build_spark(app_name: str, master: str | None = None):
                 "spark.hadoop.fs.s3a.aws.credentials.provider",
                 "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
             )
+    elif os.environ.get("AWS_CONFIG_FILE", "").endswith("aws-process.ini"):
+        # local-mode jobs with the host's ~/.aws mounted: the SDK asks src/common/aws_process.py again on expiry
+        builder = builder.config(
+            "spark.hadoop.fs.s3a.aws.credentials.provider",
+            "software.amazon.awssdk.auth.credentials.ProfileCredentialsProvider",
+        )
     return builder.getOrCreate()

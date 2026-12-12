@@ -41,3 +41,9 @@ def demo_cutoff(start: date) -> date:
     """Where the batch prep stops and the stream takes over for a demo that starts at `start`: the Monday on or before
     it. Weeks are Monday to Monday, so the stream's first week is whole and every week before the cutoff is final."""
     return start - timedelta(days=start.weekday())
+
+
+def first_full_week(first_raw_day: date) -> date:
+    """The first Monday on or after the first raw day. Events dated earlier (old timestamps carried inside newer
+    events, and a partial first week) are left out of the lifetime aggregates."""
+    return first_raw_day + timedelta(days=-first_raw_day.weekday() % 7)

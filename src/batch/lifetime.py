@@ -24,7 +24,7 @@ import psycopg
 from psycopg import sql
 
 from src.common.settings import load_settings
-from src.common.through import NO_LIMIT, NOTHING_YET, demo_cutoff, finished_through
+from src.common.through import NO_LIMIT, NOTHING_YET, demo_cutoff, finished_through, first_full_week
 
 # Same statements as in db/init.sql, so a database created before these tables existed keeps working.
 DDL = """
@@ -79,6 +79,9 @@ CREATE TABLE IF NOT EXISTS compacted_days (
     compacted_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 """
+
+
+COMPACT_CHUNK_DAYS = 7
 
 
 def _upsert_rows(conn, table: str, columns: list[str], keys: list[str], rows) -> None:
@@ -160,16 +163,30 @@ def compute(args: argparse.Namespace, spark=None) -> int:
         if not raw_days:
             print("[lifetime] no raw files yet", flush=True)
             return 0
+        # an optional last replay day: nothing after it is compacted or counted
+        end = getattr(args, "end", None)
+        if end:
+            raw_days = {d: n for d, n in raw_days.items() if d <= end}
+            if not raw_days:
+                print(f"[lifetime] no raw files up to {end}", flush=True)
+                return 0
         target = args.through or (max(raw_days) + timedelta(days=1))  # exclusive cutoff
+        if end:
+            target = min(target, end + timedelta(days=1))
         stale = sorted(d for d, n in raw_days.items() if (args.compact_all or d <= target) and known.get(d) != n)
-        written = compact_days(spark, raw_base, events_base, stale)
-        with psycopg.connect(s.psycopg_conninfo) as conn:
-            for d in stale:
-                conn.execute(
-                    "INSERT INTO compacted_days (day, files, events) VALUES (%s, %s, %s) ON CONFLICT (day) DO UPDATE "
-                    "SET files = EXCLUDED.files, events = EXCLUDED.events, compacted_at = now()",
-                    (d, raw_days[d], written[d]),
-                )
+        written: dict[date, int] = {}
+        # A week at a time, each recorded as soon as it is written: so a failed run resumes where it stopped
+        for i in range(0, len(stale), COMPACT_CHUNK_DAYS):
+            chunk = stale[i : i + COMPACT_CHUNK_DAYS]
+            written.update(compact_days(spark, raw_base, events_base, chunk))
+            with psycopg.connect(s.psycopg_conninfo) as conn:
+                for d in chunk:
+                    conn.execute(
+                        "INSERT INTO compacted_days (day, files, events) VALUES (%s, %s, %s) ON CONFLICT (day) DO UPDATE "
+                        "SET files = EXCLUDED.files, events = EXCLUDED.events, compacted_at = now()",
+                        (d, raw_days[d], written[d]),
+                    )
+            print(f"[lifetime] compacted through {chunk[-1]} ({i + len(chunk)} of {len(stale)} days)", flush=True)
         print(
             f"[lifetime] compacted {len(stale)} day(s), {sum(written.values()):,} events ({time.monotonic() - started:.1f}s)",
             flush=True,
@@ -194,7 +211,7 @@ def compute(args: argparse.Namespace, spark=None) -> int:
         if layer is None:
             print("[lifetime] events layer is empty", flush=True)
             return 0
-        window = layer.filter(F.col("action_at") < _ts(target))
+        window = layer.filter((F.col("action_at") < _ts(target)) & (F.col("action_at") >= _ts(first_full_week(min(raw_days)))))
         if lower is not None:
             window = window.filter(F.col("action_at") >= _ts(lower))
         window = window.join(F.broadcast(cohort.select("repo_id")), "repo_id", "inner")
@@ -298,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--input-base", default=s.raw_uri, help="where the raw hourly files live")
     ap.add_argument("--events-base", default=s.events_uri, help="where the compacted Parquet events layer lives")
     ap.add_argument("--cohort", default=s.cohort_uri, help="cohort CSV with repo_id, repo_name")
+    ap.add_argument("--end", type=date.fromisoformat, default=s.replay_end or None, help="last raw day to include (REPLAY_END)")
     ap.add_argument("--through", type=date.fromisoformat, help="only events before this UTC day (default: all data)")
     ap.add_argument("--demo-start", type=date.fromisoformat, help="precompute for a live start on this day (sets --through)")
     ap.add_argument("--compact-all", action="store_true", help="also compact the days after the cutoff, so later runs only add events to the state")

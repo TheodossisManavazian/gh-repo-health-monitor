@@ -12,6 +12,8 @@ import argparse
 import sys
 from datetime import UTC, date, datetime, timedelta
 
+import psycopg
+
 from src.common.settings import load_settings
 from src.common.through import demo_cutoff
 from src.replay.producer import parse_anchor, read_state, write_state
@@ -34,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[seed] the replay is already at {existing:%Y-%m-%d %H:00} UTC, past {last_hour:%Y-%m-%d %H:00}: run `make live-reset` first", file=sys.stderr)
         return 1
     write_state(s.psycopg_conninfo, last_hour, parse_anchor(args.start.isoformat()), "catching_up", s.replay_seconds_per_hour)
+    with psycopg.connect(s.psycopg_conninfo) as conn:  # the stream must not overwrite what the batch jobs loaded
+        conn.execute("UPDATE replay_state SET history_before = %s WHERE id = 1", (demo_cutoff(args.start),))
     print(f"[seed] replay starts after {last_hour:%Y-%m-%d %H:00} UTC, anchor {args.start}", flush=True)
     return 0
 

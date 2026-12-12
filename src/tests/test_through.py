@@ -53,3 +53,10 @@ def test_demo_cutoff_is_the_monday_on_or_before_the_start():
     assert demo_cutoff(date(2023, 10, 23)) == date(2023, 10, 23)  # a Monday
     assert demo_cutoff(date(2023, 10, 26)) == date(2023, 10, 23)  # mid-week
     assert demo_cutoff(date(2023, 10, 29)) == date(2023, 10, 23)  # Sunday
+
+
+def test_first_full_week_skips_a_partial_first_week():
+    from src.common.through import first_full_week
+
+    assert first_full_week(date(2023, 1, 1)) == date(2023, 1, 2)  # a Sunday: the week before is mostly missing
+    assert first_full_week(date(2023, 10, 16)) == date(2023, 10, 16)  # already a Monday
