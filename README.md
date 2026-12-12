@@ -8,7 +8,7 @@ A big data pipeline that turns public GitHub activity ([GH Archive](https://www.
 | Top-3 Contributor Share | How concentrated that activity is in the three most active accounts |
 | Time to First Human Response | How fast new issues and PRs get a first non-author, non-bot reply |
 
-Exact definitions and rules: [docs/metrics.md](docs/metrics.md). Event fields and tables: [docs/data_model.md](docs/data_model.md). Scope: [docs/big_data_project_proposal.pdf](docs/big_data_project_proposal.pdf).
+Exact definitions and rules: [docs/metrics.md](docs/metrics.md). Tables: [db/init.sql](db/init.sql). Scope: [docs/big_data_project_proposal.pdf](docs/big_data_project_proposal.pdf).
 
 ## Architecture
 

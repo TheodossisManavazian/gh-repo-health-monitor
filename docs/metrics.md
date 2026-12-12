@@ -19,7 +19,7 @@ Label low-volume or low-coverage results. Withhold automated review flags when e
 
 - Timestamps: normalize to UTC. Weeks are UTC weeks starting Monday.
 - Dedupe on GH Archive event `id`.
-- **Response time uses payload timestamps**, not the event's top-level `created_at`: compare `payload.comment.created_at` (or review time) against `payload.issue.created_at` / `payload.pull_request.created_at`. Checked on 2023-11-01 data, where top-level `created_at` is within 0-2 s with rare large outliers. A June 2025 sample showed a ~34 min gap, so re-check if the range moves to 2025. Details in `docs/data_model.md` section 5.
+- **Response time uses payload timestamps**, not the event's top-level `created_at`: compare `payload.comment.created_at` (or review time) against `payload.issue.created_at` / `payload.pull_request.created_at`. Checked on 2023-11-01 data, where top-level `created_at` is within 0-2 s with rare large outliers. A June 2025 sample showed a ~34 min gap, so re-check if the range moves to 2025.
 - Join issue/PR items on `(repo_id, item_number)`, not on `issue.id` / `pull_request.id` (they differ between PR events and comment events).
 - Top-3 ties are sorted alphabetically by login. The share is the same either way, this only affects displayed names.
 - Keep a **manifest** of expected hours: download status, size, checksum. Missing hours are recorded, never silently skipped.
