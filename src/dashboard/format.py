@@ -32,7 +32,7 @@ def fmt_pct(value, digits: int = 0) -> str:
 
 
 def share_note(contributors, share) -> str:
-    """Why a top-3 share should or should not be read as concentration (plan section 2, indicator 2)."""
+    """Why a top-3 share should or should not be read as concentration (docs/metrics.md section 1, indicator 2)."""
     if _missing(share):
         return "no activity this week"
     if contributors is not None and int(contributors) <= 3:

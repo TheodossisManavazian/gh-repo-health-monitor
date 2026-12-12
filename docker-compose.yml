@@ -107,7 +107,7 @@ services:
       - ./data:/data:ro  # local sample data (src/devdata), workers read the same paths as the driver
     # scale for benchmarks: docker compose up -d --scale spark-worker=4
 
-  # One-off runner for jobs and smoke tests: `docker compose run --rm spark-app <cmd>`
+  # One-off runner for jobs: `docker compose run --rm spark-app <cmd>`
   spark-app:
     image: gh-health-spark
     profiles: ["jobs"]

@@ -102,7 +102,9 @@ def _area(centers, y, hover, c) -> go.Scatter:
 
 def _plain_layout(fig: go.Figure, c: dict, height: int, xtitle: str | None, ytitle: str | None) -> go.Figure:
     """Layout for charts whose x axis is not a date axis (scatter, heatmap, curve)."""
-    axis_title = lambda t: dict(text=t, font=dict(size=11, color=c["muted"]), standoff=6) if t else None
+    def axis_title(t):
+        return dict(text=t, font=dict(size=11, color=c["muted"]), standoff=6) if t else None
+
     fig.update_layout(
         height=height, margin=dict(l=8, r=8, t=8, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         font=dict(family="Barlow, system-ui, -apple-system, 'Segoe UI', sans-serif", size=12, color=c["ink2"]),

@@ -184,10 +184,10 @@ Run `make help` for the full list.
 | Path | Contents |
 |---|---|
 | `config/` | `config.yaml`, the central configuration |
-| `src/` | All code: `ingest/`, `batch/`, `replay/`, `streaming/`, `compare/`, `dashboard/`, `common/`, `devdata/` (sample-data generator), `smoke/`, `tests/` |
+| `src/` | All code: `ingest/`, `batch/`, `replay/`, `streaming/`, `compare/`, `dashboard/`, `common/`, `devdata/` (sample-data generator), `tests/` |
 | `docker/` | Dockerfiles for the Spark and dashboard images |
 | `db/` | `init.sql`, the Postgres schema (runs once, when the volume is first created) |
-| `docs/` | Data model reference |
+| `docs/` | `metrics.md` (indicator definitions, data and processing rules), `data_model.md`, project proposal PDF |
 | `Makefile`, `docker-compose.yml` | How everything runs |
 | `requirements-*.txt` | Pinned Python dependencies per image |
 
@@ -197,4 +197,4 @@ Run `make help` for the full list.
 - **Secrets and Data:** never commit `.env`, credentials, or data files. `.gitignore` blocks the common cases, and the real data lives in S3.
 - **Port 5432:** not a conflict, because the project's Postgres is not published to the host.
 - **Docker Disk Space:** `docker system df` shows usage. A full disk crashes Docker Desktop.
-- **Metric Definitions:** they are fixed and should not change without team sign-off. Scope and definitions come from `big_data_project_proposal.pdf`.
+- **Metric Definitions:** they are fixed and should not change without team sign-off. Scope and definitions come from `docs/big_data_project_proposal.pdf`.
