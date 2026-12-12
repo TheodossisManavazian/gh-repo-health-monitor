@@ -1,8 +1,7 @@
 """Generate fake GH Archive data in the same layout `make ingest` writes, so the stack runs without AWS.
 
     python3 -m src.devdata.generate_sample                 # writes data/sample/{raw/,repos.csv}
-    make batch-local ARGS="--start 2023-10-16 --end 2023-11-12"
-    make sample-data-faults                                # same data plus injected arrival faults, see inject_faults
+    python3 -m src.devdata.generate_sample --inject-faults 20 --lateness-hours 1   # plus injected arrival faults, see inject_faults
 
 Standard library only. Output is deterministic for a given seed. Repos get different behaviours (busy, quiet,
 dormant, one-person, slow to respond) so every dashboard state has something to show.

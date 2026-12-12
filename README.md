@@ -44,7 +44,7 @@ make live START=2023-10-30        # stream the later weeks, one simulated week p
 
 `make help` lists every command. Other useful ones: `make live-logs`, `make live-down`, `make down`, `make psql`, `make test`, `make lint`.
 
-**Sample data:** covers 2023-10-16 to 2023-11-12. `--inject-faults N` adds duplicate, out-of-order and too-late events for the compare check.
+**Sample data:** covers 2023-10-16 to 2023-11-12. `--inject-faults N --lateness-hours H` adds duplicate, out-of-order and too-late events for the compare check.
 
 **S3 data:** needs AWS CLI v2 logged in with access to the bucket. Set `REPLAY_INPUT_BASE=s3a://<bucket>/raw/` and `LIVE_COHORT=s3a://<bucket>/sample/repos.csv` for both `make demo-prep` and `make live`. `make ingest ARGS="--start 2023-11-01 --end 2023-11-01"` fills `raw/`. Credentials are read from `~/.aws` and never written to disk.
 
