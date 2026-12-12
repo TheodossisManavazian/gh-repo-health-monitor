@@ -39,7 +39,7 @@ metrics:
   low_volume_min_actions: 10
 
 streaming:
-  # provisional until the feasibility study sets them
+  # lateness and horizon bound state and how long late data is accepted
   lateness: 1 hour
   response_horizon_days: 30
   max_files_per_trigger: 1

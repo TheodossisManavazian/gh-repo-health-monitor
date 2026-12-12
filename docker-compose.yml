@@ -121,7 +121,7 @@ services:
       - ./src:/app/src
       - ./config:/app/config:ro
       - ./data:/data:ro
-      - checkpoints:/checkpoints  # local streaming checkpoints (stream-local runs in local mode)
+      - checkpoints:/checkpoints  # local streaming checkpoints (local Spark mode)
       - events:/events
 
   # Always-on simulated live feed (`make live`). The producer replays hourly files into Kafka at replay.seconds_per_hour

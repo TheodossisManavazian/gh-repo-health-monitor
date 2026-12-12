@@ -1,6 +1,5 @@
 """Lifetime aggregates for the Historical page: events -> cohort_week_totals, repo_lifetime and lifetime_meta.
 
-    make lifetime ARGS="--through 2023-11-06"     # everything before that UTC day (omit for all data)
     make demo-prep START=2023-10-23               # before a demo: also runs this job, up to the demo start's Monday
     python3 -m src.batch.lifetime --follow        # the compose `lifetime` service
 

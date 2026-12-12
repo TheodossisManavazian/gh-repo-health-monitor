@@ -36,7 +36,7 @@ Label low-volume or low-coverage results. Withhold automated review flags when e
 - The **60s** latency target applies to provisional updates, not finalized weekly windows.
 - Response-time tracking is stateful, using `transformWithStateInPandas` with a bounded response horizon. The state key is `(repo_id, week the items were opened, item type)` and holds a map `item_number -> (opened, author, first response)`, so each micro-batch writes the full weekly aggregate without an item-level table.
 - Spark's default 7-day windows start on Thursday. An explicit 4-day `startTime` offset makes weeks start Monday, in streaming and batch alike.
-- Watermarks bound lateness (see Section 10).
+- Watermarks bound lateness (`streaming.lateness` in `config/config.yaml`).
 - **No exactly-once claim for external writes.** Postgres writes are replay-safe instead:
   - Keys are stable `(repo_id, week_start[, item_type])`, see `db/init.sql`.
   - Write the full aggregate, never deltas, via `INSERT ... ON CONFLICT DO UPDATE`.

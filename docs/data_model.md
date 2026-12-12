@@ -1,7 +1,7 @@
-# Data Model (draft v1)
+# Data Model
 
 Shared contract between ingest, Spark, Postgres and the dashboard.
-Field paths marked **(verify)** were not confirmed against real events yet. Check them in the feasibility study.
+Field paths marked **(verify)** were not confirmed against real events yet.
 
 ## 1. Raw layer (S3 `raw/`)
 

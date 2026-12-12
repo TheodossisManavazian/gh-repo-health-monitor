@@ -5,10 +5,10 @@
 
 Recomputes the three indicators with the batch code from the same raw files and the same day range, in memory, and
 compares them with what the streaming app wrote to `repo_week_metrics` and `repo_response_metrics`. Nothing is written
-to Postgres. Run it on a database that holds streaming output only (`make reset-db`, then `make stream-local`), because
+to Postgres. Run it on a database that holds streaming output only (`make live-reset`, then `make live`), because
 `make batch` writes the same tables.
 
-With --injected (the manifest `make sample-data-faults` writes) the events that were built to arrive too late are left
+With --injected (the manifest `generate_sample --inject-faults` writes) the events that were built to arrive too late are left
 out of the batch input, since the streaming app is expected to drop them. Exit code 0 means no differences (cutoff
 differences are listed but allowed unless --strict), 1 means differences, so it can gate a test run.
 """
@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--end", type=date.fromisoformat, required=True, help="last UTC day replayed (inclusive)")
     ap.add_argument("--input-base", default=s.raw_uri, help="where the raw events live")
     ap.add_argument("--cohort", default=s.cohort_uri, help="cohort CSV with repo_id, repo_name")
-    ap.add_argument("--injected", help="fault manifest from `make sample-data-faults`")
+    ap.add_argument("--injected", help="fault manifest from `generate_sample --inject-faults`")
     ap.add_argument("--exclude-kinds", nargs="*", default=["too_late"], help="manifest kinds left out of the batch input")
     ap.add_argument("--tolerance", type=float, default=1e-9, help="relative tolerance for decimal values")
     ap.add_argument("--strict", action="store_true", help="also fail on cutoff differences")
