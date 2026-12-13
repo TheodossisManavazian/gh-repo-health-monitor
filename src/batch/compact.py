@@ -13,7 +13,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.utils import AnalysisException
 
 from src.common.events import EVENT_SCHEMA, parse_events
-from src.replay.producer import hour_of
+from src.common.inputs import hour_of
 
 RAW_HOURS = "year=*/month=*/day=*/hour=*.json.gz"
 DAY_IN_PATH = r"year=(\d{4})/month=(\d{2})/day=(\d{2})"
@@ -58,5 +58,3 @@ def read_events(spark: SparkSession, events_base: str, first_day: date | None, l
     events = events.filter(F.col("day") <= F.lit(last_day))
     return events if first_day is None else events.filter(F.col("day") >= F.lit(first_day))
 
-
-__all__ = ["compact_days", "raw_day_files", "read_events"]

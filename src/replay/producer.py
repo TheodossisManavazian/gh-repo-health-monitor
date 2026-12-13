@@ -16,24 +16,13 @@ checking for new hourly files. This is simulation only: in production events wou
 import argparse
 import gzip
 import json
-import re
 import sys
 import time
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+from src.common.inputs import ensure_slash, hour_of
 from src.common.settings import load_settings
-
-HOUR_FILE = re.compile(r"year=(\d{4})/month=(\d{2})/day=(\d{2})/hour=(\d{2})\.json\.gz$")
-
-
-def hour_of(path: str) -> datetime | None:
-    """The UTC hour a raw file covers, from its path (raw/year=2023/month=11/day=01/hour=05.json.gz), else None."""
-    m = HOUR_FILE.search(path)
-    if not m:
-        return None
-    y, mo, d, h = (int(g) for g in m.groups())
-    return datetime(y, mo, d, h, tzinfo=UTC)
 
 
 def select_hours(paths: list[str], start: date | None = None, end: date | None = None) -> list[tuple[datetime, str]]:
@@ -252,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--follow", action="store_true", help="run forever: resume from replay_state, pick up new hourly files as they appear")
     ap.add_argument("--anchor", default=s.replay_anchor, help="with --follow: UTC date/time before which hours are published unpaced (catch-up)")
     args = ap.parse_args(argv)
-    base = args.input_base if args.input_base.endswith("/") else args.input_base + "/"
+    base = ensure_slash(args.input_base)
     if args.follow:
         return follow(args, s, base)
 

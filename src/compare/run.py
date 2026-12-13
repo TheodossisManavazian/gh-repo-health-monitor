@@ -1,4 +1,4 @@
-"""Correctness check (Milestone 2): streaming results in Postgres against the Spark batch answer key.
+"""Correctness check: streaming results in Postgres against the Spark batch answer key.
 
     make compare-local ARGS="--start 2023-10-16 --end 2023-11-12"
     make compare ARGS="--start 2023-11-01 --end 2023-11-30"
@@ -25,6 +25,7 @@ from pyspark.sql import functions as F
 
 from src.batch.metrics import monday_of, response_metrics, weekly_activity
 from src.common.events import EVENT_SCHEMA, input_paths, parse_events
+from src.common.inputs import read_cohort
 from src.common.settings import load_settings
 from src.common.spark import build_spark
 from src.compare.diff import (
@@ -80,10 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         if skip:
             events = events.filter(~F.col("event_id").isin(skip))
         events = events.cache()
-        cohort = (
-            spark.read.option("header", True).csv(args.cohort)
-            .select(F.col("repo_id").cast("long").alias("repo_id"), F.col("repo_name"))
-        )
+        cohort = read_cohort(spark, args.cohort)
         batch_activity = weekly_activity(events, cohort, args.start, args.end, s.low_volume_min_actions).toPandas()
         batch_response = response_metrics(events, args.start, args.end).toPandas()
         print(f"batch input: {events.count():,} qualifying events, {len(skip):,} left out as too late", flush=True)

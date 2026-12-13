@@ -1,4 +1,4 @@
-"""Spark batch job (Milestone 1): raw GH Archive events in S3 -> the three indicators -> Postgres.
+"""Spark batch job: raw GH Archive events in S3 -> the three indicators -> Postgres.
 
     make batch ARGS="--start 2023-11-01 --end 2023-11-01"
 
@@ -13,8 +13,10 @@ from datetime import date, timedelta
 
 from pyspark.sql import functions as F
 
+from src.batch.compact import raw_day_files
 from src.batch.metrics import response_metrics, weekly_activity
 from src.common.events import EVENT_SCHEMA, input_paths, parse_events
+from src.common.inputs import ensure_slash, read_cohort
 from src.common.pg import upsert
 from src.common.settings import load_settings
 from src.common.spark import build_spark
@@ -40,10 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     spark = build_spark("batch-metrics")
     try:
         if args.demo_start:
-            from src.batch.compact import raw_day_files
-
-            base = args.input_base if args.input_base.endswith("/") else args.input_base + "/"
-            days = raw_day_files(spark, base)
+            days = raw_day_files(spark, ensure_slash(args.input_base))
             args.start, args.end = (min(days) if days else None), demo_cutoff(args.demo_start) - timedelta(days=1)
             if not args.start or args.end < args.start:
                 raise SystemExit(f"no raw days before {args.end + timedelta(days=1)}: pick a later --demo-start")
@@ -52,10 +51,7 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("--end is before --start")
         raw = spark.read.schema(EVENT_SCHEMA).json(input_paths(args.input_base, args.start, args.end))
         events = parse_events(raw).cache()
-        cohort = (
-            spark.read.option("header", True).csv(args.cohort)
-            .select(F.col("repo_id").cast("long").alias("repo_id"), F.col("repo_name"))
-        )
+        cohort = read_cohort(spark, args.cohort)
 
         activity = weekly_activity(events, cohort, args.start, args.end, s.low_volume_min_actions)
         responses = response_metrics(events, args.start, args.end)
