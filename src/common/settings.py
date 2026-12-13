@@ -19,7 +19,6 @@ ENV_OVERRIDES = {
     "AWS_REGION": "aws.region",
     "S3_BUCKET": "s3.bucket",
     "S3_RAW_PREFIX": "s3.raw_prefix",
-    "S3_COMMITS_PREFIX": "s3.commits_prefix",
     "S3_CHECKPOINT_PREFIX": "s3.checkpoint_prefix",
     "S3_EVENTS_PREFIX": "s3.events_prefix",
     "POSTGRES_HOST": "postgres.host",
@@ -95,9 +94,6 @@ class Settings:
     aws_region: str
     s3_bucket: str
     s3_raw_prefix: str
-    s3_commits_prefix: str
-    s3_checkpoint_prefix: str
-    s3_events_prefix: str
     s3_cohort_key: str
     raw_uri: str
     events_uri: str
@@ -132,10 +128,6 @@ class Settings:
     replay_end: str
     replay_idle_seconds: float
 
-    def s3a_uri(self, prefix: str = "") -> str:
-        """s3a:// address Spark uses to reach the bucket."""
-        return f"s3a://{self.s3_bucket}/{prefix}"
-
     @property
     def jdbc_url(self) -> str:
         return f"jdbc:postgresql://{self.pg_host}:{self.pg_port}/{self.pg_db}"
@@ -161,9 +153,6 @@ def load_settings(path: str | Path | None = None) -> Settings:
         aws_region=c["aws"]["region"],
         s3_bucket=c["s3"]["bucket"],
         s3_raw_prefix=c["s3"]["raw_prefix"],
-        s3_commits_prefix=c["s3"]["commits_prefix"],
-        s3_checkpoint_prefix=c["s3"]["checkpoint_prefix"],
-        s3_events_prefix=c["s3"]["events_prefix"],
         s3_cohort_key=c["s3"]["cohort_key"],
         raw_uri=c["s3"]["raw_uri"],
         events_uri=c["s3"]["events_uri"],

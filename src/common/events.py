@@ -10,14 +10,6 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.types import LongType, StringType, StructField, StructType
 
-QUALIFYING_TYPES = (
-    "PullRequestEvent",
-    "IssuesEvent",
-    "IssueCommentEvent",
-    "PullRequestReviewEvent",
-    "PullRequestReviewCommentEvent",
-)
-
 _user = StructType([StructField("login", StringType())])
 
 # Only the fields we use. Spark skips everything else in the (large) JSON lines.

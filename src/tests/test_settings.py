@@ -22,7 +22,7 @@ def test_composed_values_are_resolved():
     s = load_settings()
     assert s.raw_uri == f"s3a://{s.s3_bucket}/{s.s3_raw_prefix}"
     assert s.cohort_uri == f"s3a://{s.s3_bucket}/{s.s3_cohort_key}"
-    assert s.stream_checkpoint_uri == f"s3a://{s.s3_bucket}/{s.s3_checkpoint_prefix}streaming/"
+    assert s.stream_checkpoint_uri == f"s3a://{s.s3_bucket}/checkpoints/streaming/"
 
 
 def test_env_overrides_apply_before_composition(monkeypatch):
@@ -31,7 +31,6 @@ def test_env_overrides_apply_before_composition(monkeypatch):
     monkeypatch.setenv("RESPONSE_HORIZON_DAYS", "14")
     s = load_settings()
     assert s.jdbc_url == "jdbc:postgresql://postgres:5432/ghhealth"
-    assert s.s3a_uri("raw/") == "s3a://my-bucket/raw/"
     assert s.raw_uri == "s3a://my-bucket/raw/"
     assert s.response_horizon_days == 14 and isinstance(s.response_horizon_days, int)
 
