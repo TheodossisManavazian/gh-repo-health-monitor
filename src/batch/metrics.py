@@ -1,4 +1,4 @@
-"""The three indicators, computed in batch straight from the definitions in PROJECT_PLAN.md section 2.
+"""The three indicators, computed in batch straight from the definitions in docs/metrics.md section 1.
 
 Written independently of the streaming code on purpose: the batch job is the answer key the streaming results are
 compared against. Only plumbing (parsing, bot rule) is shared, never this metric math.

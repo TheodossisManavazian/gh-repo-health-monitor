@@ -13,7 +13,7 @@ RUN := $(COMPOSE) run --rm spark-app
 SUBMIT := /opt/spark/bin/spark-submit
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs ps psql reset-db ingest batch lifetime demo-prep live live-down live-logs live-watch live-reset compare test lint
+.PHONY: help up down psql reset-db ingest batch demo-prep live live-down live-logs live-reset compare test lint
 
 help: ## Show this list
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
@@ -24,12 +24,6 @@ up: ## Build and start Postgres, Kafka, Spark (master + worker) and the dashboar
 
 down: ## Stop everything, live services included (keeps the database volume)
 	$(COMPOSE) --profile live down
-
-logs: ## Follow container logs
-	$(COMPOSE) logs -f --tail=100
-
-ps: ## Show container status
-	$(COMPOSE) ps
 
 psql: ## Open a psql shell in the database
 	$(COMPOSE) exec postgres psql -U ghhealth ghhealth
@@ -42,9 +36,6 @@ ingest: ## Download GH Archive hours, keep cohort repos, upload to S3 raw/. Usag
 
 batch: ## Run the Spark batch job over raw/ and write Postgres. Usage: make batch ARGS="--start 2023-11-01 --end 2023-11-01" (add --dry-run to skip writing)
 	$(AWS_ENV) && $(RUN) $(SUBMIT) src/batch/job.py $(ARGS)
-
-lifetime: ## Update the Historical page tables once (compacts new raw days, adds the newest events). Usage: make lifetime ARGS="--through 2023-11-06" (omit for all data; --dry-run to skip writing)
-	$(AWS_ENV) && $(RUN) $(SUBMIT) src/batch/lifetime.py $(ARGS)
 
 # Same inputs as the `lifetime` watcher service in docker-compose.yml, so the prep and the watcher share one events layer.
 REPLAY_INPUT_BASE ?= file:///data/sample/raw/
@@ -80,9 +71,6 @@ live-down: ## Stop the always-on producer + consumer (progress is kept; `make li
 
 live-logs: ## Follow the producer and consumer logs
 	$(COMPOSE) --profile live logs -f --tail=50 producer consumer lifetime
-
-live-watch: ## Quiet progress view for a demo: one producer line per simulated day, and the lifetime job's week-finished lines
-	$(COMPOSE) --profile live logs -f --no-log-prefix --tail=0 producer lifetime | grep --line-buffered -E '00:00 UTC|caught_up|cutoff is now|window|written|Traceback|Error'
 
 live-reset: live-down ## Start the live feed over: stop it, clear Kafka, the checkpoint, the replay position and all metrics in Postgres
 	-$(COMPOSE) exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --delete --topic gh-events

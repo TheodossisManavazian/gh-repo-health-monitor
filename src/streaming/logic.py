@@ -1,6 +1,6 @@
 """Pure-Python metric logic for the streaming app. No Spark imports, so it is unit-testable on its own.
 
-Written from the definitions in PROJECT_PLAN.md section 2 and docs/data_model.md, independently of src/batch/metrics.py.
+Written from the definitions in docs/metrics.md section 1, independently of src/batch/metrics.py.
 The batch job is the answer key these results are compared against, so the two must not share metric math.
 """
 

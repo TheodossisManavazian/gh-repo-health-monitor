@@ -1,4 +1,4 @@
-"""Parsing raw GH Archive events (the JSON lines in S3 raw/) into the flat event schema in docs/data_model.md section 2.
+"""Parsing raw GH Archive events (the JSON lines in S3 raw/) into the flat event schema (see `flatten_events`).
 
 Shared plumbing: both the batch job and the streaming app start from `parse_events`. The metric math is NOT in here.
 """
@@ -9,14 +9,6 @@ from pathlib import Path
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.types import LongType, StringType, StructField, StructType
-
-QUALIFYING_TYPES = (
-    "PullRequestEvent",
-    "IssuesEvent",
-    "IssueCommentEvent",
-    "PullRequestReviewEvent",
-    "PullRequestReviewCommentEvent",
-)
 
 _user = StructType([StructField("login", StringType())])
 

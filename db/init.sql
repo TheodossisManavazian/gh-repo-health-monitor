@@ -1,4 +1,4 @@
--- Serving layer. Mirrors docs/data_model.md section 3. Runs once, when the Postgres volume is first created.
+-- Serving layer. Runs once, when the Postgres volume is first created.
 -- All writes to these tables are idempotent upserts of the FULL value (never deltas).
 -- To re-run after editing: `make reset-db` (drops the volume).
 

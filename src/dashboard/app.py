@@ -35,7 +35,7 @@ def watch_for_new_data() -> None:
     seen = st.session_state.get("data_version")
     st.session_state["data_version"] = now
     if seen is not None and seen != now:
-        print(f"[dashboard] data changed, redrawing: {seen} -> {now}", flush=True)  # visible in `make logs`
+        print(f"[dashboard] data changed, redrawing: {seen} -> {now}", flush=True)  # visible in `docker compose logs dashboard`
         st.cache_data.clear()
         st.rerun()
 
