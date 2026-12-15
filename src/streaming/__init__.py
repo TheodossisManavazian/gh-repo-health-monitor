@@ -1,1 +1,1 @@
-"""Spark Structured Streaming app (clean + metrics). Milestone 2."""
+"""Spark Structured Streaming app (the live path)."""

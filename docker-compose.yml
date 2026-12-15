@@ -162,7 +162,6 @@ services:
     command:
       - /opt/spark/bin/spark-submit
       - src/streaming/job.py
-      - --source=kafka
       - --checkpoint-base=file:///checkpoints/kafka/
       - --cohort=${LIVE_COHORT:-file:///data/sample/repos.csv}
     environment:
