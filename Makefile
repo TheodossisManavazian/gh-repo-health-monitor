@@ -76,8 +76,8 @@ live-reset: live-down ## Start the live feed over: stop it, clear Kafka, the che
 	-$(COMPOSE) exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --delete --topic gh-events
 	$(COMPOSE) run --rm --no-deps spark-app rm -rf /checkpoints/kafka
 	$(COMPOSE) exec -T postgres psql -U ghhealth ghhealth -v ON_ERROR_STOP=1 \
-		-c "truncate events, repo_week_metrics, repo_response_metrics;" \
-		-c "drop table if exists replay_state, cohort_week_totals, repo_lifetime, lifetime_meta, lifetime_actor_weeks, lifetime_items;"
+		-c "truncate events, repo_week_metrics, repo_response_metrics, cohort_week_totals, repo_lifetime, lifetime_meta, lifetime_actor_weeks, lifetime_items;" \
+		-c "drop table if exists replay_state;"
 
 compare: ## Check streaming results in Postgres against the batch answer key (S3 raw/). Usage: make compare ARGS="--start 2023-11-01 --end 2023-11-30"
 	$(AWS_ENV) && $(RUN) $(SUBMIT) src/compare/run.py $(ARGS)
